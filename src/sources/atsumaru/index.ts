@@ -31,7 +31,7 @@ import {
   TAG_EXCLUSION_THRESHOLD,
   TYPE_OPTIONS,
 } from "./constants";
-import { browserHeaders } from "./fingerprint";
+import { appHeaders } from "./fingerprint";
 import { info } from "./info";
 import { toChapters, toContent, toItem } from "./parsers";
 import { buildSearchPath, parseDeepLinkId, parseSearchResponse } from "./search";
@@ -52,6 +52,9 @@ import {
 } from "./types";
 import { formatImageUrl, matchesHiddenKeyword } from "./utils";
 
+/** Matches the app's PREFETCH_FRESH window for reused chapter responses (5 minutes). */
+const PREFETCH_FRESH_MS = 5 * 60 * 1000;
+
 export default class Atsumaru implements Delegate {
   static info: SourceInfo = info;
 
@@ -61,11 +64,13 @@ export default class Atsumaru implements Delegate {
       permits: 2,
       period: 1,
     },
-    headers: browserHeaders(),
+    headers: appHeaders(),
   });
 
   /** Scanlator id -> name, per content id. */
   private scanlatorMapCache = new Map<string, Map<string, string>>();
+  /** Like the app's `warmed` map: chapter page lists stay fresh for 5 minutes. */
+  private pageCache = new Map<string, { fetchedAt: number; pages: ChapterPage[] }>();
   private cachedFilters: SearchFilter[] | null = null;
 
   getConfiguration(): SourceConfiguration {
@@ -248,15 +253,23 @@ export default class Atsumaru implements Delegate {
     contentId: string,
     chapterId: string
   ): Promise<ChapterPage[]> {
+    // The app reuses a warmed chapter response while it is still fresh.
+    const key = `${contentId}:${chapterId}`;
+    const cached = this.pageCache.get(key);
+    if (cached && Date.now() - cached.fetchedAt < PREFETCH_FRESH_MS) {
+      return cached.pages;
+    }
+
     const response = await this.client.get(
       `/api/read/chapter?mangaId=${contentId}&chapterId=${chapterId}`
     );
     const data = await response.json<AtsumaruReadChapterResponse>();
-    const pages = data.readChapter?.pages || [];
-
-    return pages.map((page) => ({
+    const pages = (data.readChapter?.pages || []).map((page) => ({
       url: formatImageUrl(page.image),
     }));
+
+    this.pageCache.set(key, { fetchedAt: Date.now(), pages });
+    return pages;
   }
 
   // =============================== Settings ===============================

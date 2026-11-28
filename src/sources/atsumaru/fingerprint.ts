@@ -1,67 +1,49 @@
-import { BASE_URL } from "./constants";
-
 /**
- * Header sets that mimic a real, up-to-date browser instead of an HTTP client.
+ * Request identities used by the shipped Android app (`moe.atsu` 1.0.61).
  *
- * Each profile keeps its UA and client hints in sync (same engine, version and
- * platform), and a profile is picked once per source instance. That way the
- * requests still look like one consistent browser for the whole session, while
- * different installs don't all share the exact same header fingerprint.
+ * The app deliberately uses two different user agents:
+ * - JSON API calls get `AtsuAndroid/<app version> (<device>; Android <release>)`.
+ *   An OkHttp interceptor sets it on every request made with the AtsuApi client.
+ * - Chapter/cover image bytes are fetched by Tachiyomi's HTTP page loader with
+ *   the configurable "default user agent", whose shipped value is a real
+ *   Chrome-for-Android browser UA. Suwatte's own image loader handles those,
+ *   configured through getConfiguration()'s imageReferer.
+ *
+ * Mirroring the split keeps our requests shaped like the real client. The app
+ * builds its API UA from the actual device, so we pick one per source instance
+ * from a set of real devices: consistent for a session, different per install.
  */
-type BrowserProfile = {
-  userAgent: string;
-  clientHints: Record<string, string>;
+
+const APP_VERSION = "1.0.61";
+
+type DeviceProfile = {
+  manufacturer: string;
+  model: string;
+  release: string;
 };
 
-// Current stable Chrome/Edge major version, used in both the UA and hints.
-const CHROME_VERSION = "159";
-
-function chromiumHints(brand: string, platform: string): Record<string, string> {
-  return {
-    "Sec-CH-UA": `"Not)A;Brand";v="8", "Chromium";v="${CHROME_VERSION}", "${brand}";v="${CHROME_VERSION}"`,
-    "Sec-CH-UA-Mobile": "?0",
-    "Sec-CH-UA-Platform": `"${platform}"`,
-  };
-}
-
-const PROFILES: BrowserProfile[] = [
-  {
-    userAgent: `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${CHROME_VERSION}.0.0.0 Safari/537.36`,
-    clientHints: chromiumHints("Google Chrome", "Windows"),
-  },
-  {
-    userAgent: `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${CHROME_VERSION}.0.0.0 Safari/537.36`,
-    clientHints: chromiumHints("Google Chrome", "macOS"),
-  },
-  {
-    userAgent: `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${CHROME_VERSION}.0.0.0 Safari/537.36`,
-    clientHints: chromiumHints("Google Chrome", "Linux"),
-  },
-  {
-    userAgent: `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${CHROME_VERSION}.0.0.0 Safari/537.36 Edg/${CHROME_VERSION}.0.0.0`,
-    clientHints: chromiumHints("Microsoft Edge", "Windows"),
-  },
+const DEVICES: DeviceProfile[] = [
+  { manufacturer: "Google", model: "Pixel 9", release: "16" },
+  { manufacturer: "samsung", model: "SM-S931B", release: "16" },
+  { manufacturer: "OnePlus", model: "CPH2653", release: "15" },
+  { manufacturer: "motorola", model: "moto g84 5G", release: "14" },
 ];
 
-/** The primary UA, exported for callers that only need the browser identity. */
-export const USER_AGENT = PROFILES[0].userAgent;
+const device = DEVICES[Math.floor(Math.random() * DEVICES.length)];
+
+/** The UA the app appends to its API requests. */
+export const APP_USER_AGENT =
+  `AtsuAndroid/${APP_VERSION} (${device.manufacturer} ${device.model}; Android ${device.release})`;
+
+/** The app's default UA for image requests (Chrome for Android). */
+export const IMAGE_USER_AGENT =
+  "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Mobile Safari/537.36";
 
 /**
- * Headers for API requests. `Content-Type` is intentionally absent (browsers
- * don't send it on GETs), and the fetch-style Sec-Fetch values, referer and
- * client hints match what the site's own front-end sends.
+ * Headers for JSON API requests. The app's AtsuApi GETs set only the User-Agent
+ * explicitly; everything else is added by OkHttp itself, so we don't advertise
+ * browser-only client hints on these calls.
  */
-export function browserHeaders(referer = `${BASE_URL}/`): Record<string, string> {
-  const profile = PROFILES[Math.floor(Math.random() * PROFILES.length)];
-  return {
-    "User-Agent": profile.userAgent,
-    Accept: "*/*",
-    "Accept-Language": "en-US,en;q=0.9",
-    Referer: referer,
-    "Sec-Fetch-Dest": "empty",
-    "Sec-Fetch-Mode": "cors",
-    "Sec-Fetch-Site": "same-origin",
-    Priority: "u=1, i",
-    ...profile.clientHints,
-  };
+export function appHeaders(): Record<string, string> {
+  return { "User-Agent": APP_USER_AGENT };
 }

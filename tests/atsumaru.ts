@@ -1,6 +1,6 @@
 import emulate from "@suwatte/toolchain/emulator";
 import Atsumaru from "../src/sources/atsumaru";
-import { browserHeaders } from "../src/sources/atsumaru/fingerprint";
+import { appHeaders, IMAGE_USER_AGENT } from "../src/sources/atsumaru/fingerprint";
 import { buildSearchPath as buildAtsumaruSearchPath } from "../src/sources/atsumaru/search";
 import { Preferences as AtsumaruPreferences } from "../src/sources/atsumaru/settings";
 import { runWhenDirect } from "./support";
@@ -11,21 +11,17 @@ export async function testAtsumaru(): Promise<void> {
   console.log("==================================================");
   const comicSource = emulate(Atsumaru);
 
-  console.log("\n0. Checking browser-like request headers...");
-  const headers = browserHeaders();
+  console.log("\n0. Checking app-style request headers...");
+  const headers = appHeaders();
   const ua = headers["User-Agent"];
-  if (!ua.startsWith("Mozilla/5.0") || !ua.includes("AppleWebKit") || !ua.includes("Chrome/")) {
-    throw new Error("Expected a real browser user agent");
+  if (!/^AtsuAndroid\/[\d.]+ \([^)]+; Android [\d.]+\)$/.test(ua)) {
+    throw new Error("Expected the app-style AtsuAndroid user agent");
   }
-  const uaVersion = ua.match(/Chrome\/(\d+)\./)?.[1];
-  if (!uaVersion || !headers["Sec-CH-UA"]?.includes(`Chromium";v="${uaVersion}"`)) {
-    throw new Error("Client hints must match the user agent version");
+  if (!IMAGE_USER_AGENT.includes("Chrome/") || !IMAGE_USER_AGENT.includes("Mobile Safari/")) {
+    throw new Error("Expected a browser user agent for image requests");
   }
-  for (const name of ["Sec-Fetch-Dest", "Sec-Fetch-Mode", "Sec-Fetch-Site", "Accept-Language", "Referer"]) {
-    if (!headers[name]) throw new Error(`Missing browser header: ${name}`);
-  }
-  if (headers["Content-Type"]) {
-    throw new Error("GET requests must not advertise a Content-Type");
+  if (headers["Sec-CH-UA"] || headers["Sec-Fetch-Site"] || headers["Content-Type"]) {
+    throw new Error("API requests should only set the app user agent");
   }
 
   console.log("\n1. Testing getHomePage...");

@@ -31,6 +31,7 @@ import {
   TAG_EXCLUSION_THRESHOLD,
   TYPE_OPTIONS,
 } from "./constants";
+import { browserHeaders } from "./fingerprint";
 import { info } from "./info";
 import { toChapters, toContent, toItem } from "./parsers";
 import { buildSearchPath, parseDeepLinkId, parseSearchResponse } from "./search";
@@ -60,10 +61,7 @@ export default class Atsumaru implements Delegate {
       permits: 2,
       period: 1,
     },
-    headers: {
-      Accept: "*/*",
-      "Content-Type": "application/json",
-    },
+    headers: browserHeaders(),
   });
 
   /** Scanlator id -> name, per content id. */

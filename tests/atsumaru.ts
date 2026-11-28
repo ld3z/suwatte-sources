@@ -1,5 +1,6 @@
 import emulate from "@suwatte/toolchain/emulator";
 import Atsumaru from "../src/sources/atsumaru";
+import { browserHeaders } from "../src/sources/atsumaru/fingerprint";
 import { buildSearchPath as buildAtsumaruSearchPath } from "../src/sources/atsumaru/search";
 import { Preferences as AtsumaruPreferences } from "../src/sources/atsumaru/settings";
 import { runWhenDirect } from "./support";
@@ -9,6 +10,23 @@ export async function testAtsumaru(): Promise<void> {
   console.log("Testing Atsumaru (Comics / Main Runner)...");
   console.log("==================================================");
   const comicSource = emulate(Atsumaru);
+
+  console.log("\n0. Checking browser-like request headers...");
+  const headers = browserHeaders();
+  const ua = headers["User-Agent"];
+  if (!ua.startsWith("Mozilla/5.0") || !ua.includes("AppleWebKit") || !ua.includes("Chrome/")) {
+    throw new Error("Expected a real browser user agent");
+  }
+  const uaVersion = ua.match(/Chrome\/(\d+)\./)?.[1];
+  if (!uaVersion || !headers["Sec-CH-UA"]?.includes(`Chromium";v="${uaVersion}"`)) {
+    throw new Error("Client hints must match the user agent version");
+  }
+  for (const name of ["Sec-Fetch-Dest", "Sec-Fetch-Mode", "Sec-Fetch-Site", "Accept-Language", "Referer"]) {
+    if (!headers[name]) throw new Error(`Missing browser header: ${name}`);
+  }
+  if (headers["Content-Type"]) {
+    throw new Error("GET requests must not advertise a Content-Type");
+  }
 
   console.log("\n1. Testing getHomePage...");
   const home = await comicSource.getHomePage();

@@ -96,6 +96,55 @@ export async function testAtsumaruNovels(): Promise<void> {
   const text2 = await novelSource.getChapterText("yOr4", "8vWpYA");
   console.log("yOr4 chapter 893 text preview:", text2.body.slice(0, 150), "...");
 
+  console.log("\n7b. Testing illustrated chapter text ('xD_v' - Omniscient Reader's Viewpoint)...");
+  const illustrated = await novelSource.getChapterText("xD_v", "G1JLXy");
+  const coverResources = illustrated.resources ?? [];
+  console.log("Illustrated chapter resources:", coverResources);
+  if (coverResources.length !== 1) {
+    throw new Error(`Expected 1 illustration, got ${coverResources.length}`);
+  }
+  const cover = coverResources[0];
+  if (!cover.href.startsWith("images/") || !cover.url.startsWith("https://")) {
+    throw new Error(`Invalid illustration resource: ${JSON.stringify(cover)}`);
+  }
+  if (!cover.url.includes("novel-images/") || cover.mediaType !== "image/avif") {
+    throw new Error(`Unexpected illustration url/mediaType: ${JSON.stringify(cover)}`);
+  }
+  const coverLines = illustrated.body.split("\n");
+  if (coverLines.findIndex((line) => line.includes("<img")) !== 0) {
+    throw new Error("Expected the illustration to be inserted before the first paragraph");
+  }
+
+  const multiIllustrated = await novelSource.getChapterText("xD_v", "ZQ6QEx");
+  const multiResources = multiIllustrated.resources ?? [];
+  console.log("Multi-illustration chapter resources:", multiResources.length);
+  if (multiResources.length !== 3) {
+    throw new Error(`Expected 3 illustrations, got ${multiResources.length}`);
+  }
+  if (new Set(multiResources.map((r) => r.href)).size !== 3) {
+    throw new Error("Illustration resource hrefs must be unique");
+  }
+  const lines = multiIllustrated.body.split("\n");
+  const imageLines = lines.flatMap((line, i) => (line.includes("<img") ? [i] : []));
+  if (imageLines.length !== 3) {
+    throw new Error(`Expected 3 <img> tags in the body, got ${imageLines.length}`);
+  }
+  const paragraphLine = (text: string) => lines.findIndex((line) => line.includes(text));
+  const placements: [number, string][] = [
+    [0, "&#039;m Dokja"],
+    [1, "My hobby was reading web novels on the subway"],
+    [2, "Yoo Sangah smiled brightly"],
+  ];
+  for (const [imageIndex, text] of placements) {
+    const after = paragraphLine(text);
+    if (after < 0 || after <= imageLines[imageIndex]) {
+      throw new Error(`Illustration ${imageIndex} was not placed before its paragraph`);
+    }
+  }
+  if (!multiIllustrated.body.includes('alt="* Official novel illustration (canonical)"')) {
+    throw new Error("Expected the illustration alt text to be preserved");
+  }
+
   console.log("\n8. Testing getSearchFilters...");
   const filters = await novelSource.getSearchFilters();
   console.log("Filters count:", filters.length);

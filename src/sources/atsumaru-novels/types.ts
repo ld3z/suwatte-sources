@@ -129,6 +129,16 @@ export interface AtsumaruAllChaptersResponse {
   chapters: AtsumaruChapterItem[];
 }
 
+/** An illustration embedded in a novel chapter. `at` is the paragraph index it precedes. */
+export interface AtsumaruNovelImage {
+  at: number;
+  key: string;
+  alt?: string;
+  caption?: string;
+  width?: number;
+  height?: number;
+}
+
 export interface AtsumaruReadNovelChapter {
   id: string;
   title?: string;
@@ -137,6 +147,8 @@ export interface AtsumaruReadNovelChapter {
   paragraphs: string[];
   wordCount?: number;
   paragraphComments?: Record<string, number>;
+  images?: AtsumaruNovelImage[];
+  kinds?: string[];
 }
 
 export interface AtsumaruReadNovelChapterResponse {

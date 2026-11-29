@@ -7,6 +7,7 @@ import {
   Credit,
   Item,
   ItemCollection,
+  SourceChapterResource,
   Tag,
   TagSection,
   WebLink,
@@ -17,8 +18,11 @@ import {
   AtsumaruBrowseItem,
   AtsumaruChapterItem,
   AtsumaruMangaPage,
+  AtsumaruNovelImage,
+  AtsumaruReadNovelChapter,
 } from "./types";
 import {
+  escapeHtml,
   extractCover,
   formatImageUrl,
   nonEmpty,
@@ -280,4 +284,98 @@ function parseTimestamp(value: unknown): Date | undefined {
   if (!value) return undefined;
   const time = typeof value === "number" ? value : Number(value);
   return !isNaN(time) && time > 0 ? new Date(time) : undefined;
+}
+
+// =============================== Chapter Text ===============================
+
+export interface RenderedNovelChapter {
+  body: string;
+  resources: SourceChapterResource[];
+}
+
+const IMAGE_MEDIA_TYPES: Record<string, string> = {
+  avif: "image/avif",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+  gif: "image/gif",
+};
+
+/** Toolchain limit for resources returned alongside chapter text. */
+const MAX_CHAPTER_IMAGES = 512;
+
+/**
+ * Renders paragraphs and illustrations as HTML. Illustrations reference local
+ * `images/...` hrefs backed by `resources`; remote URLs written into the body
+ * are not loaded by the reader.
+ */
+export function renderNovelChapter(
+  chapter: AtsumaruReadNovelChapter
+): RenderedNovelChapter {
+  const paragraphs = Array.isArray(chapter.paragraphs) ? chapter.paragraphs : [];
+  const byParagraph = new Map<number, AtsumaruNovelImage[]>();
+
+  const images = Array.isArray(chapter.images) ? chapter.images : [];
+  for (const image of images.slice(0, MAX_CHAPTER_IMAGES)) {
+    if (!image?.key) continue;
+    // `at` is the paragraph index the site inserts the illustration before.
+    const index = Number.isFinite(image.at)
+      ? Math.min(paragraphs.length, Math.max(0, Math.trunc(image.at)))
+      : paragraphs.length;
+    const group = byParagraph.get(index);
+    if (group) group.push(image);
+    else byParagraph.set(index, [image]);
+  }
+
+  const resources: SourceChapterResource[] = [];
+  const parts: string[] = [];
+
+  const appendImages = (index: number) => {
+    for (const image of byParagraph.get(index) ?? []) {
+      const url = formatImageUrl(image.key);
+      if (!url) continue;
+
+      const href = `images/${resourceName(image.key, resources.length)}`;
+      resources.push({ href, url, mediaType: mediaTypeFor(image.key) });
+
+      const alt = image.alt?.trim() ?? "";
+      const size = [
+        Number.isFinite(image.width) ? ` width="${Math.round(image.width!)}"` : "",
+        Number.isFinite(image.height) ? ` height="${Math.round(image.height!)}"` : "",
+      ].join("");
+      parts.push(`<p><img src="${href}" alt="${escapeHtml(alt)}"${size}></p>`);
+
+      const caption = image.caption?.trim();
+      if (caption && caption !== alt) {
+        parts.push(`<p><em>${escapeHtml(caption)}</em></p>`);
+      }
+    }
+  };
+
+  for (let i = 0; i <= paragraphs.length; i++) {
+    appendImages(i);
+    if (i < paragraphs.length) {
+      parts.push(`<p>${escapeHtml(paragraphs[i] ?? "")}</p>`);
+    }
+  }
+
+  return { body: parts.join("\n"), resources };
+}
+
+function mediaTypeFor(key: string): string {
+  const extension = key.split(/[?#]/)[0].split(".").pop()?.toLowerCase();
+  return (extension && IMAGE_MEDIA_TYPES[extension]) || "image/jpeg";
+}
+
+/** Keeps resource hrefs canonical (relative, no traversal) and unique. */
+function resourceName(key: string, index: number): string {
+  const fallback = `image-${index + 1}`;
+  const name = key
+    .split(/[?#]/)[0]
+    .split("/")
+    .pop()
+    ?.replace(/[^A-Za-z0-9._-]/g, "_")
+    .replace(/^\.+/, "");
+  return `${index + 1}-${name || fallback}`;
 }

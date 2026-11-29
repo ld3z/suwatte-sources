@@ -32,7 +32,7 @@ import {
   TYPE_OPTIONS,
 } from "./constants";
 import { info } from "./info";
-import { toChapters, toContent, toItem } from "./parsers";
+import { renderNovelChapter, toChapters, toContent, toItem } from "./parsers";
 import { buildSearchPath, parseDeepLinkId, parseSearchResponse } from "./search";
 import { buildSettingsForm, loadPreferences, savePreferences } from "./settings";
 import {
@@ -43,7 +43,6 @@ import {
   AtsumaruReadNovelChapterResponse,
   AtsumaruSearchResponse,
 } from "./types";
-import { escapeHtml } from "./utils";
 
 export default class AtsumaruNovels implements Delegate {
   static info: SourceInfo = info;
@@ -232,12 +231,11 @@ export default class AtsumaruNovels implements Delegate {
       throw new ChapterUnavailableError("Chapter text unavailable");
     }
 
+    const { body, resources } = renderNovelChapter(novelChapter);
     return {
       format: SourceChapterTextFormat.HTML,
-      body: novelChapter.paragraphs
-        .map((p) => `<p>${escapeHtml(p)}</p>`)
-        .join("\n"),
-      resources: [],
+      body,
+      resources,
     };
   }
 

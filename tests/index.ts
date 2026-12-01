@@ -21,6 +21,7 @@ import { testNhentai } from "./nhentai";
 import { testEHentai } from "./ehentai";
 import { testIMHentai } from "./imhentai";
 import { testHentaiFox } from "./hentaifox";
+import { testMangaHub } from "./mangahub";
 
 async function main(): Promise<void> {
   const keepAlive = setInterval(() => {}, 1000);
@@ -44,6 +45,7 @@ async function main(): Promise<void> {
     await testEHentai();
     await testIMHentai();
     await testHentaiFox();
+    await testMangaHub();
 
     console.log("\nAll tests passed successfully for all runners!");
   } finally {

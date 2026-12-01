@@ -22,12 +22,12 @@
       "onFail": "download"
     }
   },
-  "packageManager": "pnpm@12.23.0",
+  "packageManager": "pnpm@12.25.1",
   "dependencies": {
-    "@suwatte/toolchain": "^1.1.0",
+    "@suwatte/toolchain": "^1.2.0",
     "cheerio": "^1.2.0",
     "domhandler": "^6.0.1",
-    "tsrs": "7.1.0-beta.tsrs5"
+    "tsrs": "7.1.0-beta.tsrs7"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",

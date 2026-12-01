@@ -24,6 +24,14 @@ export async function testAtsumaru(): Promise<void> {
     throw new Error("API requests should only set the app user agent");
   }
 
+  const config = comicSource.getConfiguration();
+  if (!config.useClientForImageRequests) {
+    throw new Error("Atsumaru images must be fetched through the source client");
+  }
+  if (config.imageReferer !== "https://atsu.moe/") {
+    throw new Error("Expected the Atsumaru referer for image requests");
+  }
+
   console.log("\n1. Testing getHomePage...");
   const home = await comicSource.getHomePage();
   console.log("Feeds count:", home.feeds.length);

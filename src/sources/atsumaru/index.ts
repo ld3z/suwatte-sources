@@ -76,6 +76,11 @@ export default class Atsumaru implements Delegate {
   getConfiguration(): SourceConfiguration {
     return {
       imageReferer: `${BASE_URL}/`,
+      // Users on some networks get pages that decode with overlapping panels
+      // unless they use a VPN. Route image bytes through this source's client
+      // so they take the same request path as the API calls, which work for
+      // those users.
+      useClientForImageRequests: true,
     };
   }
 

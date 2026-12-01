@@ -6,12 +6,13 @@
  *   An OkHttp interceptor sets it on every request made with the AtsuApi client.
  * - Chapter/cover image bytes are fetched by Tachiyomi's HTTP page loader with
  *   the configurable "default user agent", whose shipped value is a real
- *   Chrome-for-Android browser UA. Suwatte's own image loader handles those,
- *   configured through getConfiguration()'s imageReferer.
+ *   Chrome-for-Android browser UA. In Suwatte we route image requests through
+ *   the source HttpClient (see getConfiguration().useClientForImageRequests) so
+ *   they use the same network path as the API instead of the generic loader.
  *
- * Mirroring the split keeps our requests shaped like the real client. The app
- * builds its API UA from the actual device, so we pick one per source instance
- * from a set of real devices: consistent for a session, different per install.
+ * The app builds its API UA from the actual device, so we pick one per source
+ * instance from a set of real devices: consistent for a session, different per
+ * install.
  */
 
 const APP_VERSION = "1.0.61";

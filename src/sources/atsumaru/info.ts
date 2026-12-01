@@ -4,7 +4,7 @@ import { BASE_URL } from "./constants";
 export const info: SourceInfo = {
   id: "en.ldez.atsumaru",
   name: "Atsumaru",
-  version: 1.8,
+  version: 1.9,
   website: BASE_URL,
   languages: ["en"],
   rating: ContentRating.MATURE,

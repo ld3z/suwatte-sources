@@ -8,4 +8,5 @@ export const info: SourceInfo = {
   website: `${BASE_URL}/manga`,
   languages: ["en"],
   rating: ContentRating.MATURE,
+  thumbnail: "mkissa.jxl",
 };

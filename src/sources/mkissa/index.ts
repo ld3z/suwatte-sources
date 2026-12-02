@@ -8,6 +8,7 @@ import {
   HomePage,
   HttpClient as Client,
   ItemListRequest,
+  NetworkRequest,
   PagedItemList,
   PickerFilter,
   SearchFilter,
@@ -79,6 +80,16 @@ export default class Mkissa implements Delegate {
 
   getConfiguration(): SourceConfiguration {
     return { imageReferer: `${BASE_URL}/` };
+  }
+
+  async willRequestImage(request: NetworkRequest): Promise<NetworkRequest> {
+    return {
+      ...request,
+      headers: {
+        ...request.headers,
+        Referer: `${BASE_URL}/`,
+      },
+    };
   }
 
   // =============================== Home Page ===============================

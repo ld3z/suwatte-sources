@@ -2,6 +2,10 @@ import { LabeledOption } from "@suwatte/toolchain";
 
 export const BASE_URL = "https://mkissa.to";
 export const API_BASE = "https://api.mkissa.net";
+/** Cover files. The site origin serves the app shell for these paths. */
+export const COVER_ORIGIN = "https://aln.youtube-anime.com";
+/** Chapter pages. The cover host only redirects here, and this host requires the site referer. */
+export const PAGE_ORIGIN = "https://ytimgf.youtube-anime.com";
 export const BUILD_ID = 194;
 export const LANE = "k9";
 export const EPOCH_HINT = 5;

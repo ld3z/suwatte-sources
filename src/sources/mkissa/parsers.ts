@@ -9,7 +9,7 @@ import {
   Tag,
   TagSection,
 } from "@suwatte/toolchain";
-import { BASE_URL } from "./constants";
+import { BASE_URL, COVER_ORIGIN, PAGE_ORIGIN } from "./constants";
 import {
   CommunityRail,
   DatePart,
@@ -19,11 +19,45 @@ import {
   Thumbnail,
 } from "./types";
 
+const THUMB_DIR = /^(?:c|ce|w|m|ms|a|ep|cp|usr|ugc)_tbs\//;
+const PAGE_HOST = PAGE_ORIGIN.replace(/^https?:\/\//i, "");
+
+function coverPath(value: string): string {
+  const path = value.replace(/^\/+/, "");
+  if (!path || path.startsWith("mcovers/")) return path;
+  return THUMB_DIR.test(path) ? `mcovers/${path}` : path;
+}
+
+function splitUrl(value: string): { host: string; path: string; search: string } | null {
+  const match = /^(?:https?:)?\/\/([^/?#]+)([^?#]*)(\?[^#]*)?/i.exec(value);
+  if (!match) return null;
+  return {
+    host: match[1].toLowerCase(),
+    path: (match[2] ?? "").replace(/^\/+/, ""),
+    search: match[3] ?? "",
+  };
+}
+
+/** Puts thumbnails on the cover host and chapter images on the picture host. */
+export function resolveMediaUrl(value: string): string {
+  const raw = value.trim();
+  if (!raw || raw.startsWith("data:") || raw.startsWith("blob:")) return raw;
+  const absolute = raw.startsWith("//") ? `https:${raw}` : raw;
+  const parts = splitUrl(absolute);
+  if (!parts) return `${COVER_ORIGIN}/${coverPath(raw)}`;
+  if (parts.path.startsWith("mcovers/") || THUMB_DIR.test(parts.path)) {
+    return `${COVER_ORIGIN}/${coverPath(parts.path)}${parts.search}`;
+  }
+  if (parts.path.startsWith("images") && parts.host !== PAGE_HOST) {
+    return `${PAGE_ORIGIN}/${parts.path}${parts.search}`;
+  }
+  return absolute;
+}
+
 export function resolveImage(path?: string | null, thumb?: Thumbnail | null): string | undefined {
   const value = thumb?.u || path;
   if (!value) return undefined;
-  if (/^https?:\/\//i.test(value) || value.startsWith("//")) return value;
-  return `${BASE_URL}/${value.replace(/^\/+/, "")}`;
+  return resolveMediaUrl(value);
 }
 
 export function titleOf(manga: {
@@ -247,8 +281,8 @@ export function toChapterPages(
     .map((image) => image.url)
     .filter(Boolean)
     .map((url) => {
-      if (/^https?:\/\//i.test(url) || url.startsWith("//")) return { url };
-      return { url: `${head}${url.replace(/^\/+/, "")}` };
+      if (/^https?:\/\//i.test(url) || url.startsWith("//")) return { url: resolveMediaUrl(url) };
+      return { url: resolveMediaUrl(`${head}${url.replace(/^\/+/, "")}`) };
     })
     .filter((page, index, all) => all.findIndex((other) => other.url === page.url) === index);
 }

@@ -1,0 +1,130 @@
+import { LabeledOption } from "@suwatte/toolchain";
+
+export const BASE_URL = "https://mkissa.to";
+export const API_BASE = "https://api.mkissa.net";
+export const BUILD_ID = 194;
+export const LANE = "k9";
+export const EPOCH_HINT = 5;
+/** Build-specific mask; the server sends the other half of the key at bootstrap. */
+export const MASK_B64 = "vzYWmKbRZFLEXkJ1ogf89MymfdGxtMo5fN1eU3Xd9AA=";
+/** Build-specific string used to derive the bootstrap token. */
+export const BOOT_GT_PREFIX = "5QBMvTG:";
+
+export const API_HASH = {
+  browse:
+    "b276e1bd49b2f9718dc8429035fc2f0a979e6027c561c6dd6605cd751a904331",
+  popular:
+    "c947693e2a04dfa9074df5ec01c6c5209fc9f9556f3e5d420dbca97f9d1b6d98",
+  detail:
+    "a015ad6b39d554548a68c658557761d880ed1907ceb5adfd93fc2ba9bb4b6370",
+  tags:
+    "cda3063b249be5ee6f30d3942cedd7e22739be3e09a24eb9ec9dc703246b9656",
+  community:
+    "445e9bee7decbefb88df367d543174704a4dd5ee1259642d61e95baaa637d5b3",
+  chapterPages:
+    "d5de96b785ca8e8b94aaeec261a864ed5d58be45e671585dbc9a4421824d6d0d",
+} as const;
+
+export const PAGE_SIZE = 26;
+export const POPULAR_SIZE = 20;
+
+export type FeedKind = "latest" | "popular" | "top" | "community";
+
+export interface FeedDefinition {
+  id: FeedKind;
+  title: string;
+  sortBy?: string;
+}
+
+export const FEEDS: FeedDefinition[] = [
+  { id: "latest", title: "Latest Updates" },
+  { id: "popular", title: "Popular Manga" },
+  { id: "top", title: "Top Rated", sortBy: "Top" },
+  { id: "community", title: "Community Picks" },
+];
+
+export const SORT_OPTIONS: LabeledOption[] = [
+  { id: "Popular", title: "Popular" },
+  { id: "Top", title: "Top Rated" },
+  { id: "Latest_Update", title: "Latest Updates" },
+  { id: "Release_Year", title: "Release Year" },
+  { id: "Name_ASC", title: "Name (A-Z)" },
+  { id: "Name_DESC", title: "Name (Z-A)" },
+];
+
+export const GENRES: LabeledOption[] = [
+  { id: "4 Koma", title: "4 Koma" },
+  { id: "Action", title: "Action" },
+  { id: "Adventure", title: "Adventure" },
+  { id: "Cars", title: "Cars" },
+  { id: "Comedy", title: "Comedy" },
+  { id: "Dementia", title: "Dementia" },
+  { id: "Demons", title: "Demons" },
+  { id: "Doujinshi", title: "Doujinshi" },
+  { id: "Drama", title: "Drama" },
+  { id: "Ecchi", title: "Ecchi" },
+  { id: "Fantasy", title: "Fantasy" },
+  { id: "Game", title: "Game" },
+  { id: "Gender Bender", title: "Gender Bender" },
+  { id: "Harem", title: "Harem" },
+  { id: "Historical", title: "Historical" },
+  { id: "Horror", title: "Horror" },
+  { id: "Josei", title: "Josei" },
+  { id: "Kids", title: "Kids" },
+  { id: "Magic", title: "Magic" },
+  { id: "Martial Arts", title: "Martial Arts" },
+  { id: "Mecha", title: "Mecha" },
+  { id: "Military", title: "Military" },
+  { id: "Music", title: "Music" },
+  { id: "Mystery", title: "Mystery" },
+  { id: "Parody", title: "Parody" },
+  { id: "Police", title: "Police" },
+  { id: "Psychological", title: "Psychological" },
+  { id: "Romance", title: "Romance" },
+  { id: "Samurai", title: "Samurai" },
+  { id: "School", title: "School" },
+  { id: "Sci-Fi", title: "Sci-Fi" },
+  { id: "Seinen", title: "Seinen" },
+  { id: "Shoujo", title: "Shoujo" },
+  { id: "Shoujo Ai", title: "Shoujo Ai" },
+  { id: "Shounen", title: "Shounen" },
+  { id: "Shounen Ai", title: "Shounen Ai" },
+  { id: "Slice of Life", title: "Slice of Life" },
+  { id: "Space", title: "Space" },
+  { id: "Sports", title: "Sports" },
+  { id: "Super Power", title: "Super Power" },
+  { id: "Supernatural", title: "Supernatural" },
+  { id: "Thriller", title: "Thriller" },
+  { id: "Vampire", title: "Vampire" },
+  { id: "Yaoi", title: "Yaoi" },
+  { id: "Yuri", title: "Yuri" },
+  { id: "Suspense", title: "Suspense" },
+  { id: "Tragedy", title: "Tragedy" },
+  { id: "Webtoons", title: "Webtoons" },
+  { id: "Youkai", title: "Youkai" },
+  { id: "Adult", title: "Adult" },
+  { id: "Cooking", title: "Cooking" },
+  { id: "Post Apocalyptic", title: "Post Apocalyptic" },
+  { id: "Gyaru", title: "Gyaru" },
+  { id: "Crossdressing", title: "Crossdressing" },
+  { id: "Monster Girls", title: "Monster Girls" },
+  { id: "Reincarnation", title: "Reincarnation" },
+  { id: "Zombies", title: "Zombies" },
+  { id: "Mature", title: "Mature" },
+  { id: "One Shot", title: "One Shot" },
+  { id: "Reverse Harem", title: "Reverse Harem" },
+  { id: "Manhwa", title: "Manhwa" },
+  { id: "Manhua", title: "Manhua" },
+  { id: "Isekai", title: "Isekai" },
+  { id: "Medical", title: "Medical" },
+];
+
+export const COUNTRY_OPTIONS: LabeledOption[] = [
+  { id: "JP", title: "Japan" },
+  { id: "KR", title: "Korea" },
+  { id: "CN", title: "China" },
+  { id: "TW", title: "Taiwan" },
+];
+
+export const VALID_SORTS = new Set(SORT_OPTIONS.map((option) => option.id));
+export const VALID_COUNTRIES = new Set(COUNTRY_OPTIONS.map((option) => option.id));

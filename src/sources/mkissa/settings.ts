@@ -7,12 +7,14 @@ import {
   PREF_ALLOW_UNKNOWN,
   PREF_COUNTRY,
   PREF_DENY_ECCHI,
+  PREF_EXCLUDE_GENRES,
   PREF_GENRES,
   VALID_COUNTRIES,
 } from "./constants";
 
 export interface Preferences {
   genres: string[];
+  excludeGenres: string[];
   country: string;
   allowAdult: boolean;
   allowUnknown: boolean;
@@ -35,9 +37,18 @@ function selectedIds(value: unknown): string[] {
     : [];
 }
 
+function excludedIds(value: unknown): string[] {
+  return value && typeof value === "object"
+    ? ((value as { exclude?: unknown }).exclude as unknown[] | undefined)?.filter(
+        (id): id is string => typeof id === "string" && GENRE_IDS.has(id)
+      ) ?? []
+    : [];
+}
+
 export async function loadPreferences(): Promise<Preferences> {
-  const [genres, country, allowAdult, allowUnknown, denyEcchi] = await Promise.all([
+  const [genres, excludeGenres, country, allowAdult, allowUnknown, denyEcchi] = await Promise.all([
     ObjectStore.stringArray(PREF_GENRES),
+    ObjectStore.stringArray(PREF_EXCLUDE_GENRES),
     ObjectStore.string(PREF_COUNTRY),
     ObjectStore.boolean(PREF_ALLOW_ADULT),
     ObjectStore.boolean(PREF_ALLOW_UNKNOWN),
@@ -46,6 +57,7 @@ export async function loadPreferences(): Promise<Preferences> {
 
   return {
     genres: selectedIds(genres),
+    excludeGenres: excludedIds({ exclude: excludeGenres }),
     country: country && VALID_COUNTRIES.has(country) ? country : "",
     allowAdult: allowAdult ?? false,
     allowUnknown: allowUnknown ?? false,
@@ -71,6 +83,14 @@ export function buildSettingsForm(prefs: Preferences): UIForm {
             exclude: false,
             defaultValue: { include: [], exclude: [] },
             currentValue: { include: prefs.genres, exclude: [] },
+          }),
+          UISelect({
+            id: PREF_EXCLUDE_GENRES,
+            title: "Exclude Genres",
+            options: GENRES,
+            exclude: true,
+            defaultValue: { include: [], exclude: [] },
+            currentValue: { include: [], exclude: prefs.excludeGenres },
           }),
           UIPicker({
             id: PREF_COUNTRY,
@@ -112,6 +132,7 @@ export async function savePreferences(data: Record<string, unknown>): Promise<vo
   const country = string(PREF_COUNTRY);
   const updates: [string, unknown][] = [
     [PREF_GENRES, selectedIds(data[PREF_GENRES])],
+    [PREF_EXCLUDE_GENRES, excludedIds(data[PREF_EXCLUDE_GENRES])],
     [PREF_COUNTRY, country !== undefined && VALID_COUNTRIES.has(country) ? country : country === ANY || country === "" ? "" : undefined],
     [PREF_ALLOW_ADULT, boolean(PREF_ALLOW_ADULT)],
     [PREF_ALLOW_UNKNOWN, boolean(PREF_ALLOW_UNKNOWN)],

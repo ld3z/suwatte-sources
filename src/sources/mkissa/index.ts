@@ -60,7 +60,7 @@ const DETAIL_CACHE_SIZE = 12;
 const CHAPTER_PAGE_LIMIT = 100;
 
 type SearchFilters = {
-  genres?: { include?: string[] };
+  genres?: { include?: string[]; exclude?: string[] };
   country?: string;
   allowAdult?: boolean;
   allowUnknown?: boolean;
@@ -126,6 +126,9 @@ export default class Mkissa implements Delegate {
     const feed = FEEDS.find((candidate) => candidate.id === request.key) ?? FEEDS[0];
     const prefs = await loadPreferences();
     if (feed.id === "popular") {
+      if (prefs.excludeGenres.length) {
+        return this.popularWithoutExcludedGenres(page, prefs);
+      }
       const data = await this.api.query<{
         queryPopular?: { total?: number; recommendations?: PopularEntry[] } | null;
       }>(API_HASH.popular, {
@@ -148,12 +151,19 @@ export default class Mkissa implements Delegate {
         API_HASH.community,
         { size: 24, allowAdult: prefs.allowAdult, denyEcchi: prefs.denyEcchi }
       );
-      return { items: toCommunityItems(data.communityRecommendRail ?? {}), isLastPage: true };
+      const items = toCommunityItems(data.communityRecommendRail ?? {});
+      return {
+        items: prefs.excludeGenres.length
+          ? await this.filterItemsByExcludedGenres(items, prefs.excludeGenres)
+          : items,
+        isLastPage: true,
+      };
     }
     const list = await this.browse(
       {
         sortBy: feed.sortBy,
         genres: prefs.genres,
+        excludeGenres: prefs.excludeGenres,
         country: prefs.country || undefined,
         allowAdult: prefs.allowAdult,
         allowUnknown: prefs.allowUnknown,
@@ -201,6 +211,9 @@ export default class Mkissa implements Delegate {
         query: query || undefined,
         sortBy: key && VALID_SORTS.has(key) ? key : undefined,
         genres: requestedGenres?.length ? requestedGenres : prefs.genres,
+        excludeGenres: filters.genres?.exclude?.filter(Boolean).length
+          ? filters.genres.exclude.filter(Boolean)
+          : prefs.excludeGenres,
         country:
           filters.country && VALID_COUNTRIES.has(filters.country)
             ? filters.country
@@ -294,11 +307,73 @@ export default class Mkissa implements Delegate {
 
   // =============================== Helpers ===============================
 
-  private browse(
+  private async popularWithoutExcludedGenres(
+    page: number,
+    prefs: Preferences
+  ): Promise<PagedItemList> {
+    const start = (page - 1) * POPULAR_SIZE;
+    const matches: Item[] = [];
+    const seen = new Set<string>();
+    let sourcePage = 1;
+    let total = 0;
+
+    while (matches.length <= start + POPULAR_SIZE) {
+      const data = await this.api.query<{
+        queryPopular?: { total?: number; recommendations?: PopularEntry[] } | null;
+      }>(API_HASH.popular, {
+        type: "manga",
+        size: POPULAR_SIZE,
+        dateRange: 1,
+        page: sourcePage,
+        allowAdult: prefs.allowAdult,
+        allowUnknown: prefs.allowUnknown,
+      });
+      const result = data.queryPopular;
+      const rawItems = (result?.recommendations ?? [])
+        .map(toPopularItem)
+        .filter((item): item is NonNullable<typeof item> => Boolean(item));
+      total = result?.total ?? total;
+      if (!rawItems.length) break;
+
+      const filtered = await this.filterItemsByExcludedGenres(rawItems, prefs.excludeGenres);
+      for (const item of filtered) {
+        if (seen.has(item.id)) continue;
+        seen.add(item.id);
+        matches.push(item);
+      }
+      if (total > 0 && sourcePage * POPULAR_SIZE >= total) break;
+      sourcePage += 1;
+    }
+
+    const items = matches.slice(start, start + POPULAR_SIZE);
+    return { items, total, isLastPage: matches.length <= start + POPULAR_SIZE };
+  }
+
+  private async filterItemsByExcludedGenres(items: Item[], genres: string[]): Promise<Item[]> {
+    const excluded = new Set(genres.map((genre) => genre.toLocaleLowerCase()));
+    const filtered: Item[] = [];
+    for (let start = 0; start < items.length; start += 5) {
+      const batch = items.slice(start, start + 5);
+      const results = await Promise.all(batch.map(async (item) => {
+        try {
+          const manga = await this.fetchManga(item.id);
+          if (manga?.genres?.some((genre) => excluded.has(genre.toLocaleLowerCase()))) return null;
+        } catch {
+          // Keep the feed result if its detail request fails.
+        }
+        return item;
+      }));
+      filtered.push(...results.filter((item): item is Item => item !== null));
+    }
+    return filtered;
+  }
+
+  private async browse(
     args: {
       query?: string;
       sortBy?: string;
       genres?: string[];
+      excludeGenres?: string[];
       country?: string;
       allowAdult: boolean;
       allowUnknown: boolean;
@@ -318,21 +393,42 @@ export default class Mkissa implements Delegate {
     if (args.sortBy) search.sortBy = args.sortBy;
     if (args.genres?.length) search.genres = args.genres;
     if (args.country) search.countryOrigin = args.country;
-    return this.api
-      .query<{ mangas?: MangaList }>(API_HASH.browse, {
-        search,
-        limit: PAGE_SIZE,
-        page,
-        translationType: "sub",
-      })
-      .then((data) => {
-        const { items, total } = toItems(data.mangas ?? {});
-        return {
-          items,
-          total,
-          isLastPage: items.length === 0 || (total ? page * PAGE_SIZE >= total : items.length < PAGE_SIZE),
-        };
+    if (!args.excludeGenres?.length) {
+      const data = await this.api.query<{ mangas?: MangaList }>(API_HASH.browse, {
+        search, limit: PAGE_SIZE, page, translationType: "sub",
       });
+      const { items, total } = toItems(data.mangas ?? {});
+      return {
+        items,
+        total,
+        isLastPage: items.length === 0 || (total ? page * PAGE_SIZE >= total : items.length < PAGE_SIZE),
+      };
+    }
+
+    const excluded = new Set(args.excludeGenres.map((genre) => genre.toLocaleLowerCase()));
+    const start = (page - 1) * PAGE_SIZE;
+    const matches: Manga[] = [];
+    let total = 0;
+    let sourcePage = 1;
+    while (matches.length <= start + PAGE_SIZE) {
+      const data = await this.api.query<{ mangas?: MangaList }>(API_HASH.browse, {
+        search, limit: PAGE_SIZE, page: sourcePage, translationType: "sub",
+      });
+      const list = data.mangas ?? {};
+      const rows = (list.edges ?? []).filter((manga): manga is Manga => Boolean(manga?._id));
+      total = list.pageInfo?.total ?? 0;
+      if (rows.length === 0) break;
+      matches.push(...rows.filter((manga) =>
+        !(manga.genres ?? []).some((genre) => excluded.has(genre.toLocaleLowerCase()))
+      ));
+      sourcePage += 1;
+      if (total > 0 && (sourcePage - 1) * PAGE_SIZE >= total) break;
+    }
+    const items = matches.slice(start, start + PAGE_SIZE).map(toItem);
+    return {
+      items,
+      isLastPage: matches.length <= start + PAGE_SIZE,
+    };
   }
 
   private fetchManga(id: string): Promise<Manga | null> {

@@ -71,6 +71,7 @@ function preferenceArgs(prefs: Preferences) {
   const showAdult = prefs.genres.some((id) => ADULT_GENRE_SLUGS.has(id));
   return {
     genre: prefs.genres.join(",") || undefined,
+    excludeGenres: prefs.excludeGenres,
     hideNSFW: showAdult ? false : prefs.hideNSFW,
     hideYaoi: showAdult ? false : prefs.hideYaoi,
   };
@@ -205,6 +206,7 @@ export default class MangaHub implements Delegate {
     const mod = this.modFromRequest(request, SORT_RELEVANCE);
     const filters = (request.filters ?? {}) as Record<string, unknown>;
     const requestedGenres = (filters["genres"] as { include?: string[] } | undefined)?.include;
+    const requestedExcludedGenres = (filters["genres"] as { exclude?: string[] } | undefined)?.exclude;
     const selectedGenres = requestedGenres?.filter(Boolean).length
       ? requestedGenres.filter(Boolean)
       : prefs.genres;
@@ -230,6 +232,9 @@ export default class MangaHub implements Delegate {
         q: query || undefined,
         mod,
         genre,
+        excludeGenres: requestedExcludedGenres?.filter(Boolean).length
+          ? requestedExcludedGenres.filter(Boolean)
+          : prefs.excludeGenres,
         status,
         hideNSFW,
         hideYaoi,
@@ -244,6 +249,9 @@ export default class MangaHub implements Delegate {
           q: query,
           mod,
           genre,
+          excludeGenres: requestedExcludedGenres?.filter(Boolean).length
+            ? requestedExcludedGenres.filter(Boolean)
+            : prefs.excludeGenres,
           status,
           hideNSFW: false,
           hideYaoi: false,
@@ -315,9 +323,41 @@ export default class MangaHub implements Delegate {
       hideNSFW?: boolean;
       hideYaoi?: boolean;
       alt?: boolean;
+      excludeGenres?: string[];
     },
     page: number
   ): Promise<PagedItemList> {
+    if (args.excludeGenres?.length) {
+      const excluded = new Set(args.excludeGenres.map((genre) => genre.toLocaleLowerCase()));
+      const start = (page - 1) * PAGE_SIZE;
+      const matches: MangaItem[] = [];
+      let offset = 0;
+      let count = 0;
+      while (matches.length <= start + PAGE_SIZE) {
+        const data = await graphql<{ search: MangaList }>(this.client, SEARCH_QUERY, {
+          q: args.q ?? "",
+          mod: args.mod,
+          genre: args.genre ?? "",
+          status: args.status ?? null,
+          hideNSFW: args.hideNSFW ?? true,
+          hideYaoi: args.hideYaoi ?? true,
+          alt: args.alt ?? false,
+          limit: PAGE_SIZE,
+          offset,
+        });
+        const rows = data.search?.rows ?? [];
+        count = data.search?.count ?? 0;
+        if (!rows.length) break;
+        matches.push(...rows.filter((manga) =>
+          !(manga.genres ?? "").split(",").some((genre) => excluded.has(genre.trim().toLocaleLowerCase()))
+        ));
+        offset += rows.length;
+        if (offset >= count) break;
+      }
+      const items = matches.slice(start, start + PAGE_SIZE).map(toItem);
+      return { items, total: count, isLastPage: matches.length <= start + PAGE_SIZE };
+    }
+
     const data = await graphql<{ search: MangaList }>(this.client, SEARCH_QUERY, {
       q: args.q ?? "",
       mod: args.mod,
@@ -348,6 +388,7 @@ export default class MangaHub implements Delegate {
     const seenTitles = new Set<string>();
     const seenSlugs = new Set<string>();
     const seenIds = new Set<number>();
+    const excluded = new Set((prefs.excludeGenres ?? []).map((genre) => genre.toLocaleLowerCase()));
     let offset = 0;
     let count = 0;
 
@@ -368,6 +409,8 @@ export default class MangaHub implements Delegate {
       if (rows.length === 0) break;
 
       for (const manga of rows) {
+        const mangaGenres = (manga.genres ?? "").split(",").map((genre) => genre.trim().toLocaleLowerCase());
+        if (mangaGenres.some((genre) => excluded.has(genre))) continue;
         const title = manga.title.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
         const slug = manga.slug.toLocaleLowerCase();
         if (

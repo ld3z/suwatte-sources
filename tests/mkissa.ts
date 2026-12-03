@@ -6,6 +6,7 @@ import {
   PREF_ALLOW_UNKNOWN,
   PREF_COUNTRY,
   PREF_DENY_ECCHI,
+  PREF_EXCLUDE_GENRES,
   PREF_GENRES,
 } from "../src/sources/mkissa/constants";
 import { runWhenDirect } from "./support";
@@ -20,6 +21,7 @@ export async function testMkissa(): Promise<void> {
 
   const defaultPrefs = {
     [PREF_GENRES]: { include: [], exclude: [] },
+    [PREF_EXCLUDE_GENRES]: { include: [], exclude: [] },
     [PREF_COUNTRY]: "",
     [PREF_ALLOW_ADULT]: false,
     [PREF_ALLOW_UNKNOWN]: false,
@@ -37,6 +39,7 @@ export async function testMkissa(): Promise<void> {
 
   await mkissa.onFormSubmitted("test", {
     [PREF_GENRES]: { include: ["Action"], exclude: [] },
+    [PREF_EXCLUDE_GENRES]: { include: [], exclude: ["Cars"] },
     [PREF_COUNTRY]: "KR",
     [PREF_DENY_ECCHI]: true,
   });
@@ -55,6 +58,25 @@ export async function testMkissa(): Promise<void> {
   const savedGenres = (genreProps as { props?: { currentValue?: { include?: string[] } } } | undefined)?.props?.currentValue?.include;
   if (!savedGenres?.includes("Action")) {
     throw new Error("Expected MKissa settings to save the genre preference");
+  }
+  const excludeView = savedSettings.sections[0].views.find(
+    (view) => (Object.values(view)[0] as { props?: { id?: string } })?.props?.id === PREF_EXCLUDE_GENRES
+  );
+  const savedExcludedGenres = (excludeView && Object.values(excludeView)[0] as {
+    props?: { currentValue?: { exclude?: string[] } };
+  } | undefined)?.props?.currentValue?.exclude;
+  if (!savedExcludedGenres?.includes("Cars")) {
+    throw new Error("Expected MKissa settings to save excluded genres");
+  }
+
+  console.log("Checking excluded genres in the Popular feed...");
+  const filteredPopular = await mkissa.getItemList({ key: "popular" }, 1);
+  if (!filteredPopular.items.length) throw new Error("Expected MKissa Popular results with genre exclusion enabled");
+  for (const item of filteredPopular.items.slice(0, 3)) {
+    const content = await mkissa.getContent(item.id);
+    if (content.genres?.some((genre) => genre.title.toLocaleLowerCase() === "cars")) {
+      throw new Error(`MKissa Popular feed returned excluded Cars: ${item.title}`);
+    }
   }
   await mkissa.onFormSubmitted("reset", defaultPrefs);
 

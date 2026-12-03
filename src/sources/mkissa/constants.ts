@@ -40,6 +40,7 @@ export const CHAPTER_DATE_DELAY_MS = 5_500;
 
 /** Settings keys; these hold defaults for browse feeds and search. */
 export const PREF_GENRES = "mkissa.genres";
+export const PREF_EXCLUDE_GENRES = "mkissa.excludeGenres";
 export const PREF_COUNTRY = "mkissa.country";
 export const PREF_ALLOW_ADULT = "mkissa.allowAdult";
 export const PREF_ALLOW_UNKNOWN = "mkissa.allowUnknown";

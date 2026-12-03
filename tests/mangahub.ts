@@ -3,6 +3,7 @@ import { ContentStatus } from "@suwatte/toolchain";
 import { wrapDelegateWithValidation } from "@suwatte/toolchain/validate";
 import MangaHub from "../src/sources/mangahub";
 import {
+  PREF_EXCLUDE_GENRES,
   PREF_GENRES,
   PREF_HIDE_NSFW,
   PREF_HIDE_YAOI,
@@ -17,6 +18,7 @@ export async function testMangaHub(): Promise<void> {
 
   const defaultPrefs = {
     [PREF_GENRES]: { include: [], exclude: [] },
+    [PREF_EXCLUDE_GENRES]: { include: [], exclude: [] },
     [PREF_HIDE_NSFW]: true,
     [PREF_HIDE_YAOI]: true,
   };
@@ -32,6 +34,7 @@ export async function testMangaHub(): Promise<void> {
 
   await mangahub.onFormSubmitted("test", {
     [PREF_GENRES]: { include: ["romance"], exclude: [] },
+    [PREF_EXCLUDE_GENRES]: { include: [], exclude: ["hentai"] },
   });
   const savedSettings = await mangahub.getSettingsPage();
   const genreView = savedSettings.sections[0].views.find(
@@ -41,6 +44,15 @@ export async function testMangaHub(): Promise<void> {
   const savedGenres = (genreProps as { props?: { currentValue?: { include?: string[] } } } | undefined)?.props?.currentValue?.include;
   if (!savedGenres?.includes("romance")) {
     throw new Error("Expected MangaHub settings to save the genre preference");
+  }
+  const excludeView = savedSettings.sections[0].views.find(
+    (view) => (Object.values(view)[0] as { props?: { id?: string } })?.props?.id === PREF_EXCLUDE_GENRES
+  );
+  const savedExcludedGenres = (excludeView && Object.values(excludeView)[0] as {
+    props?: { currentValue?: { exclude?: string[] } };
+  } | undefined)?.props?.currentValue?.exclude;
+  if (!savedExcludedGenres?.includes("hentai")) {
+    throw new Error("Expected MangaHub settings to save excluded genres");
   }
   await mangahub.onFormSubmitted("reset", defaultPrefs);
 
@@ -65,11 +77,17 @@ export async function testMangaHub(): Promise<void> {
   }
 
   const filtered = await mangahub.getSearchResults(
-    { query: "love", filters: { status: "completed", genres: { include: ["romance"] } } },
+    { query: "love", filters: { status: "completed", genres: { include: ["romance"], exclude: ["action"] } } },
     1
   );
   console.log("Filtered hits:", filtered.items.length, "total:", filtered.total);
   if (filtered.items.length === 0) throw new Error("Expected filtered MangaHub results");
+  for (const item of filtered.items.slice(0, 3)) {
+    const content = await mangahub.getContent(item.id);
+    if (content.genres?.some((genre) => genre.title.toLocaleLowerCase() === "action")) {
+      throw new Error(`MangaHub search returned excluded Action: ${item.title}`);
+    }
+  }
 
   const sorted = await mangahub.getSearchResults(
     { query: "one piece", sort: { key: "LATEST" } },
@@ -102,8 +120,8 @@ export async function testMangaHub(): Promise<void> {
 
   const chapters = await mangahub.getChapters("one-piece_142");
   console.log("Chapters:", chapters.length, "| latest:", chapters[0]?.id, "| oldest:", chapters.at(-1)?.id);
-  if (chapters.length < 1000 || chapters[0]?.number !== 1200) {
-    throw new Error("Expected MangaHub chapters newest-first with latest #1200");
+  if (chapters.length < 1000 || (chapters[0]?.number ?? 0) < 1200) {
+    throw new Error("Expected MangaHub chapters newest-first with latest #1200 or newer");
   }
   if (chapters.at(-1)?.id !== "1") {
     throw new Error("Expected MangaHub chapter list to end at chapter 1");

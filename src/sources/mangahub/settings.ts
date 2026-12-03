@@ -43,11 +43,11 @@ export function buildSettingsForm(prefs: Preferences, genres: LabeledOption[]): 
       {
         header: "Search & Browse",
         footer:
-          "Applied to search and the directory feeds. Filters picked in a search override these defaults. Selecting an adult genre shows adult results regardless of the hide toggles.",
+          "Choose included and excluded genres here. These defaults apply to search and directory feeds; search filters can override them. Selecting an adult genre shows adult results regardless of the hide toggles.",
         views: [
           UISelect({
             id: PREF_GENRES,
-            title: "Genres",
+            title: "Include Genres",
             options: genres,
             exclude: false,
             defaultValue: { include: [], exclude: [] },
@@ -57,9 +57,9 @@ export function buildSettingsForm(prefs: Preferences, genres: LabeledOption[]): 
             id: PREF_EXCLUDE_GENRES,
             title: "Exclude Genres",
             options: genres,
-            exclude: true,
+            exclude: false,
             defaultValue: { include: [], exclude: [] },
-            currentValue: { include: [], exclude: prefs.excludeGenres },
+            currentValue: { include: prefs.excludeGenres, exclude: [] },
           }),
           UIToggle({
             id: PREF_HIDE_NSFW,
@@ -84,7 +84,10 @@ export async function savePreferences(data: Record<string, unknown>): Promise<vo
   const genres = selectedIds(data[PREF_GENRES]);
   const updates: [string, unknown][] = [
     [PREF_GENRES, genres],
-    [PREF_EXCLUDE_GENRES, selectedIds(data[PREF_EXCLUDE_GENRES], "exclude")],
+    [
+      PREF_EXCLUDE_GENRES,
+      selectedIds(data[PREF_EXCLUDE_GENRES]),
+    ],
     [PREF_HIDE_NSFW, typeof data[PREF_HIDE_NSFW] === "boolean" ? data[PREF_HIDE_NSFW] : undefined],
     [PREF_HIDE_YAOI, typeof data[PREF_HIDE_YAOI] === "boolean" ? data[PREF_HIDE_YAOI] : undefined],
   ];

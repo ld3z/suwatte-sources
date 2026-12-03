@@ -25,7 +25,6 @@ const GENRE_IDS = new Set(GENRES.map((genre) => genre.id));
 /** Pickers need a non-empty id; `ANY` means no country filter. */
 const ANY = "ANY";
 
-/** Only the `include` side of a select is used; the API has no exclusion filter. */
 function selectedIds(value: unknown): string[] {
   const ids = Array.isArray(value)
     ? value
@@ -34,14 +33,6 @@ function selectedIds(value: unknown): string[] {
       : undefined;
   return Array.isArray(ids)
     ? ids.filter((id): id is string => typeof id === "string" && GENRE_IDS.has(id))
-    : [];
-}
-
-function excludedIds(value: unknown): string[] {
-  return value && typeof value === "object"
-    ? ((value as { exclude?: unknown }).exclude as unknown[] | undefined)?.filter(
-        (id): id is string => typeof id === "string" && GENRE_IDS.has(id)
-      ) ?? []
     : [];
 }
 
@@ -57,7 +48,7 @@ export async function loadPreferences(): Promise<Preferences> {
 
   return {
     genres: selectedIds(genres),
-    excludeGenres: excludedIds({ exclude: excludeGenres }),
+    excludeGenres: selectedIds(excludeGenres),
     country: country && VALID_COUNTRIES.has(country) ? country : "",
     allowAdult: allowAdult ?? false,
     allowUnknown: allowUnknown ?? false,
@@ -74,11 +65,11 @@ export function buildSettingsForm(prefs: Preferences): UIForm {
       {
         header: "Search & Browse",
         footer:
-          "Applied to search and the browse feeds. Filters picked in a search override these defaults.",
+          "Choose included and excluded genres here. These defaults apply to search and browse feeds; search filters can override them.",
         views: [
           UISelect({
             id: PREF_GENRES,
-            title: "Genres",
+            title: "Include Genres",
             options: GENRES,
             exclude: false,
             defaultValue: { include: [], exclude: [] },
@@ -88,9 +79,9 @@ export function buildSettingsForm(prefs: Preferences): UIForm {
             id: PREF_EXCLUDE_GENRES,
             title: "Exclude Genres",
             options: GENRES,
-            exclude: true,
+            exclude: false,
             defaultValue: { include: [], exclude: [] },
-            currentValue: { include: [], exclude: prefs.excludeGenres },
+            currentValue: { include: prefs.excludeGenres, exclude: [] },
           }),
           UIPicker({
             id: PREF_COUNTRY,
@@ -132,7 +123,7 @@ export async function savePreferences(data: Record<string, unknown>): Promise<vo
   const country = string(PREF_COUNTRY);
   const updates: [string, unknown][] = [
     [PREF_GENRES, selectedIds(data[PREF_GENRES])],
-    [PREF_EXCLUDE_GENRES, excludedIds(data[PREF_EXCLUDE_GENRES])],
+    [PREF_EXCLUDE_GENRES, selectedIds(data[PREF_EXCLUDE_GENRES])],
     [PREF_COUNTRY, country !== undefined && VALID_COUNTRIES.has(country) ? country : country === ANY || country === "" ? "" : undefined],
     [PREF_ALLOW_ADULT, boolean(PREF_ALLOW_ADULT)],
     [PREF_ALLOW_UNKNOWN, boolean(PREF_ALLOW_UNKNOWN)],

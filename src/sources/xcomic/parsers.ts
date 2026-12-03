@@ -268,6 +268,8 @@ export function allowsComic(
     languages: string[];
     genres?: string[];
     excludedGenres?: string[];
+    formats?: string[];
+    excludedFormats?: string[];
   }
 ): boolean {
   const type = (comic.type ?? "").toLowerCase();
@@ -278,11 +280,16 @@ export function allowsComic(
   const genres = new Set((filters.genres ?? []).map((value) => value.toLowerCase()));
   const excludedGenres = new Set((filters.excludedGenres ?? []).map((value) => value.toLowerCase()));
   const comicGenres = comic.genres ?? [];
+  const formats = new Set((filters.formats ?? []).map((value) => value.toLowerCase()));
+  const excludedFormats = new Set((filters.excludedFormats ?? []).map((value) => value.toLowerCase()));
+  const comicFormats = comic.work?.data?.format_ids ?? [];
   return (
     (types.size === 0 || !type || types.has(type)) &&
     (languages.size === 0 || !language || languages.has(language)) &&
     (genres.size === 0 || comicGenres.some((genre) => genres.has(genre.toLowerCase()))) &&
     !comicGenres.some((genre) => excludedGenres.has(genre.toLowerCase())) &&
+    (formats.size === 0 || comicFormats.some((format) => formats.has(format.toLowerCase()))) &&
+    !comicFormats.some((format) => excludedFormats.has(format.toLowerCase())) &&
     ratings.has(ratingKey(comic))
   );
 }

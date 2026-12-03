@@ -5,7 +5,9 @@ import XComic from "../src/sources/xcomic";
 import { allowsComic } from "../src/sources/xcomic/parsers";
 import {
   PREF_DEDUPE,
+  PREF_EXCLUDE_FORMATS,
   PREF_EXCLUDE_GENRES,
+  PREF_FORMATS,
   PREF_GENRES,
   PREF_MERGE,
   PREF_MIRROR,
@@ -54,6 +56,8 @@ export async function testXComic(): Promise<void> {
     PREF_TYPES,
     PREF_GENRES,
     PREF_EXCLUDE_GENRES,
+    PREF_FORMATS,
+    PREF_EXCLUDE_FORMATS,
     PREF_MERGE,
     PREF_DEDUPE,
     PREF_SHOW_TEAM,
@@ -70,7 +74,9 @@ export async function testXComic(): Promise<void> {
     [PREF_DEDUPE]: true,
     [PREF_SHOW_TEAM]: true,
     [PREF_GENRES]: { include: ["action"], exclude: [] },
-    [PREF_EXCLUDE_GENRES]: { include: [], exclude: ["smut"] },
+    [PREF_EXCLUDE_GENRES]: { include: ["smut"], exclude: [] },
+    [PREF_FORMATS]: { include: ["webtoon"], exclude: [] },
+    [PREF_EXCLUDE_FORMATS]: { include: ["doujinshi"], exclude: [] },
     [PREF_RATINGS]: { include: ["safe"], exclude: [] },
   });
   const genreSettings = await source.getSettingsPage();
@@ -85,10 +91,25 @@ export async function testXComic(): Promise<void> {
     (view) => (Object.values(view)[0] as { props?: { id?: string } })?.props?.id === PREF_EXCLUDE_GENRES
   );
   const savedExcludedGenres = (excludedGenreView && Object.values(excludedGenreView)[0] as {
-    props?: { currentValue?: { exclude?: string[] } };
-  } | undefined)?.props?.currentValue?.exclude;
+    props?: { currentValue?: { include?: string[] } };
+  } | undefined)?.props?.currentValue?.include;
   if (!savedExcludedGenres?.includes("smut")) {
     throw new Error("Expected xComic to save excluded genres");
+  }
+  const formatView = genreSettings.sections.flatMap((section) => section.views).find(
+    (view) => (Object.values(view)[0] as { props?: { id?: string } })?.props?.id === PREF_FORMATS
+  );
+  const savedFormats = (formatView && Object.values(formatView)[0] as {
+    props?: { currentValue?: { include?: string[] } };
+  } | undefined)?.props?.currentValue?.include;
+  const excludedFormatView = genreSettings.sections.flatMap((section) => section.views).find(
+    (view) => (Object.values(view)[0] as { props?: { id?: string } })?.props?.id === PREF_EXCLUDE_FORMATS
+  );
+  const savedExcludedFormats = (excludedFormatView && Object.values(excludedFormatView)[0] as {
+    props?: { currentValue?: { include?: string[] } };
+  } | undefined)?.props?.currentValue?.include;
+  if (!savedFormats?.includes("webtoon") || !savedExcludedFormats?.includes("doujinshi")) {
+    throw new Error("Expected xComic to save included and excluded formats");
   }
   const genreDefaults = {
     types: [],
@@ -96,16 +117,26 @@ export async function testXComic(): Promise<void> {
     languages: [],
     genres: ["action"],
     excludedGenres: ["smut"],
+    formats: ["webtoon"],
+    excludedFormats: ["doujinshi"],
   };
-  if (!allowsComic({ id: "genre-test", genres: ["action"] }, genreDefaults)) {
+  if (!allowsComic({ id: "genre-test", genres: ["action"], work: { data: { format_ids: ["webtoon"] } } }, genreDefaults)) {
     throw new Error("Expected xComic to allow a title matching the saved genre");
   }
-  if (allowsComic({ id: "genre-test", genres: ["action", "smut"] }, genreDefaults)) {
+  if (allowsComic({ id: "genre-test", genres: ["action", "smut"], work: { data: { format_ids: ["webtoon"] } } }, genreDefaults)) {
     throw new Error("Expected xComic to reject a title matching an excluded genre");
+  }
+  if (!allowsComic({ id: "format-test", genres: ["action"], work: { data: { format_ids: ["webtoon"] } } }, genreDefaults)) {
+    throw new Error("Expected xComic to allow a title matching the saved format");
+  }
+  if (allowsComic({ id: "format-test", genres: ["action"], work: { data: { format_ids: ["webtoon", "doujinshi"] } } }, genreDefaults)) {
+    throw new Error("Expected xComic to reject a title matching an excluded format");
   }
   await source.onFormSubmitted("reset-genres", {
     [PREF_GENRES]: { include: [], exclude: [] },
     [PREF_EXCLUDE_GENRES]: { include: [], exclude: [] },
+    [PREF_FORMATS]: { include: [], exclude: [] },
+    [PREF_EXCLUDE_FORMATS]: { include: [], exclude: [] },
   });
 
   console.log("\n1. Testing getHomePage & getItemList...");

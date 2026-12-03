@@ -39,7 +39,7 @@ export async function testMkissa(): Promise<void> {
 
   await mkissa.onFormSubmitted("test", {
     [PREF_GENRES]: { include: ["Action"], exclude: [] },
-    [PREF_EXCLUDE_GENRES]: { include: [], exclude: ["Cars"] },
+    [PREF_EXCLUDE_GENRES]: { include: ["Cars"], exclude: [] },
     [PREF_COUNTRY]: "KR",
     [PREF_DENY_ECCHI]: true,
   });
@@ -63,8 +63,8 @@ export async function testMkissa(): Promise<void> {
     (view) => (Object.values(view)[0] as { props?: { id?: string } })?.props?.id === PREF_EXCLUDE_GENRES
   );
   const savedExcludedGenres = (excludeView && Object.values(excludeView)[0] as {
-    props?: { currentValue?: { exclude?: string[] } };
-  } | undefined)?.props?.currentValue?.exclude;
+    props?: { currentValue?: { include?: string[] } };
+  } | undefined)?.props?.currentValue?.include;
   if (!savedExcludedGenres?.includes("Cars")) {
     throw new Error("Expected MKissa settings to save excluded genres");
   }

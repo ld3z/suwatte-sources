@@ -4,7 +4,8 @@ const LISTING_FIELDS = `
       titleId: title_id
       translatedLanguage type contentRating genres
       score_val follows comments_total chaps_normal
-      subName`;
+      subName
+      work: title_titleNode { data { format_ids } }`;
 
 const EDITION_FIELDS = `
       id name subName translatedLanguage chaps_normal urlPath dbStatus isPublic`;

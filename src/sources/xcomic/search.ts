@@ -7,6 +7,8 @@ export interface ContentDefaults {
   languages: string[];
   genres: string[];
   excludedGenres: string[];
+  formats: string[];
+  excludedFormats: string[];
 }
 
 export function browseSelect(

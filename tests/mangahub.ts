@@ -34,7 +34,7 @@ export async function testMangaHub(): Promise<void> {
 
   await mangahub.onFormSubmitted("test", {
     [PREF_GENRES]: { include: ["romance"], exclude: [] },
-    [PREF_EXCLUDE_GENRES]: { include: [], exclude: ["hentai"] },
+    [PREF_EXCLUDE_GENRES]: { include: ["hentai"], exclude: [] },
   });
   const savedSettings = await mangahub.getSettingsPage();
   const genreView = savedSettings.sections[0].views.find(
@@ -49,8 +49,8 @@ export async function testMangaHub(): Promise<void> {
     (view) => (Object.values(view)[0] as { props?: { id?: string } })?.props?.id === PREF_EXCLUDE_GENRES
   );
   const savedExcludedGenres = (excludeView && Object.values(excludeView)[0] as {
-    props?: { currentValue?: { exclude?: string[] } };
-  } | undefined)?.props?.currentValue?.exclude;
+    props?: { currentValue?: { include?: string[] } };
+  } | undefined)?.props?.currentValue?.include;
   if (!savedExcludedGenres?.includes("hentai")) {
     throw new Error("Expected MangaHub settings to save excluded genres");
   }

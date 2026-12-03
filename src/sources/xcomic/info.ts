@@ -6,7 +6,7 @@ const languages = LANGUAGE_OPTIONS.filter((option) => option.id !== "_t");
 export const info: SourceInfo = {
   id: "all.ldez.xcomic",
   name: "xComic",
-  version: 1.3,
+  version: 1.4,
   website: BASE_URL,
   languages: languages.map((option) => option.id),
   rating: ContentRating.MATURE,

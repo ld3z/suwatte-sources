@@ -48,7 +48,6 @@ import {
   CHAPTER_QUERY,
   GENRES_QUERY,
   LATEST_POPULAR_QUERY,
-  LATEST_QUERY,
   MANGA_QUERY,
   SEARCH_QUERY,
 } from "./queries";
@@ -151,19 +150,14 @@ export default class MangaHub implements Delegate {
       return { items, isLastPage: true };
     }
 
+    const prefs = await loadPreferences();
     if (feed.id === "updates") {
-      const data = await graphql<{ latest: MangaItem[] }>(this.client, LATEST_QUERY, {
-        limit: PAGE_SIZE,
-        offset: (page - 1) * PAGE_SIZE,
-      });
-      const items = (data.latest ?? []).map(toItem);
-      return {
-        items,
-        isLastPage: items.length < PAGE_SIZE,
-      };
+      return this.search(
+        { mod: "LATEST", ...preferenceArgs(prefs) },
+        page
+      );
     }
 
-    const prefs = await loadPreferences();
     const list = await this.search(
       {
         mod: feed.mod ?? "POPULAR",

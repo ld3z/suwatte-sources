@@ -153,6 +153,8 @@ export default class Mkissa implements Delegate {
     const list = await this.browse(
       {
         sortBy: feed.sortBy,
+        genres: prefs.genres,
+        country: prefs.country || undefined,
         allowAdult: prefs.allowAdult,
         allowUnknown: prefs.allowUnknown,
         denyEcchi: prefs.denyEcchi,

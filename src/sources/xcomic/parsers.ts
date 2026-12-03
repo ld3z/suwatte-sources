@@ -38,11 +38,10 @@ export interface ListingOptions {
 export function absoluteUrl(target: string | null | undefined, origin: string): string {
   const value = (target ?? "").trim();
   if (!value) return "";
-  try {
-    return new URL(value, `${origin}/`).href;
-  } catch {
-    return "";
-  }
+  if (/^https?:\/\//i.test(value)) return value;
+  if (value.startsWith("//")) return `https:${value}`;
+  const base = origin.replace(/\/+$/, "");
+  return value.startsWith("/") ? `${base}${value}` : `${base}/${value}`;
 }
 
 /**
@@ -50,17 +49,12 @@ export function absoluteUrl(target: string | null | undefined, origin: string): 
  * rotating image host; reading through the mirror keeps one referer.
  */
 export function hostedAsset(target: string | null | undefined, origin: string): string {
-  const value = (target ?? "").trim();
-  if (!value) return "";
-  try {
-    const url = new URL(value, `${origin}/`);
-    if (url.pathname.startsWith("/_f/")) {
-      return `${origin}${url.pathname}${url.search}`;
-    }
-    return url.href;
-  } catch {
-    return "";
-  }
+  const absolute = absoluteUrl(target, origin);
+  if (!absolute) return "";
+  const path = /^https?:\/\/[^/?#]+([^?#]*)/i.exec(absolute)?.[1] ?? "";
+  if (!path.startsWith("/_f/")) return absolute;
+  const search = absolute.match(/\?[^#]*/)?.[0] ?? "";
+  return `${origin.replace(/\/+$/, "")}${path}${search}`;
 }
 
 export function toPagedItems(

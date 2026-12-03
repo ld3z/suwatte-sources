@@ -152,7 +152,7 @@ export default class Mkissa implements Delegate {
     }
     const list = await this.browse(
       {
-        sortBy: feed.sortBy ?? (prefs.sort || undefined),
+        sortBy: feed.sortBy,
         allowAdult: prefs.allowAdult,
         allowUnknown: prefs.allowUnknown,
         denyEcchi: prefs.denyEcchi,
@@ -197,7 +197,7 @@ export default class Mkissa implements Delegate {
     return this.browse(
       {
         query: query || undefined,
-        sortBy: key && VALID_SORTS.has(key) ? key : prefs.sort || undefined,
+        sortBy: key && VALID_SORTS.has(key) ? key : undefined,
         genres: requestedGenres?.length ? requestedGenres : prefs.genres,
         country:
           filters.country && VALID_COUNTRIES.has(filters.country)

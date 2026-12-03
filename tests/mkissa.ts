@@ -7,7 +7,6 @@ import {
   PREF_COUNTRY,
   PREF_DENY_ECCHI,
   PREF_GENRES,
-  PREF_SORT,
 } from "../src/sources/mkissa/constants";
 import { runWhenDirect } from "./support";
 
@@ -22,7 +21,6 @@ export async function testMkissa(): Promise<void> {
   const defaultPrefs = {
     [PREF_GENRES]: { include: [], exclude: [] },
     [PREF_COUNTRY]: "",
-    [PREF_SORT]: "",
     [PREF_ALLOW_ADULT]: false,
     [PREF_ALLOW_UNKNOWN]: false,
     [PREF_DENY_ECCHI]: false,

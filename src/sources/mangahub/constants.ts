@@ -53,8 +53,6 @@ export const VALID_STATUSES = new Set(STATUS_OPTIONS.map((option) => option.id))
 
 /** Settings keys; these hold the defaults used when a search has no explicit filter. */
 export const PREF_GENRES = "mangahub.genres";
-export const PREF_STATUS = "mangahub.status";
-export const PREF_SORT = "mangahub.sort";
 export const PREF_HIDE_NSFW = "mangahub.hideNSFW";
 export const PREF_HIDE_YAOI = "mangahub.hideYaoi";
 

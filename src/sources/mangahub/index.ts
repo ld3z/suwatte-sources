@@ -31,6 +31,7 @@ import {
   PAGE_SIZE,
   SearchMod,
   SORT_OPTIONS,
+  SORT_RELEVANCE,
   STATUS_OPTIONS,
   VALID_SORTS,
   VALID_STATUSES,
@@ -72,7 +73,6 @@ function preferenceArgs(prefs: Preferences) {
   const showAdult = prefs.genres.some((id) => ADULT_GENRE_SLUGS.has(id));
   return {
     genre: prefs.genres.join(",") || undefined,
-    status: prefs.status || undefined,
     hideNSFW: showAdult ? false : prefs.hideNSFW,
     hideYaoi: showAdult ? false : prefs.hideYaoi,
   };
@@ -214,7 +214,7 @@ export default class MangaHub implements Delegate {
 
     const prefs = await loadPreferences();
     const defaults = preferenceArgs(prefs);
-    const mod = this.modFromRequest(request, prefs.sort);
+    const mod = this.modFromRequest(request, SORT_RELEVANCE);
     const filters = (request.filters ?? {}) as Record<string, unknown>;
     const requestedGenres = (filters["genres"] as { include?: string[] } | undefined)?.include;
     const selectedGenres = requestedGenres?.filter(Boolean).length
@@ -223,7 +223,7 @@ export default class MangaHub implements Delegate {
     const genre = selectedGenres.join(",") || undefined;
     const statusValue = filters["status"];
     const normalizedStatus = typeof statusValue === "string" ? statusValue.toUpperCase() : "";
-    const status = VALID_STATUSES.has(normalizedStatus) ? normalizedStatus : defaults.status;
+    const status = VALID_STATUSES.has(normalizedStatus) ? normalizedStatus : undefined;
     // Selecting an adult genre implies the user wants those results visible.
     const showAdult = selectedGenres.some((value) => ADULT_GENRE_SLUGS.has(value));
     const hideNSFW = showAdult

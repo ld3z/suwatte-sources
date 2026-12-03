@@ -6,8 +6,6 @@ import {
   PREF_GENRES,
   PREF_HIDE_NSFW,
   PREF_HIDE_YAOI,
-  PREF_SORT,
-  PREF_STATUS,
 } from "../src/sources/mangahub/constants";
 import { runWhenDirect } from "./support";
 
@@ -19,8 +17,6 @@ export async function testMangaHub(): Promise<void> {
 
   const defaultPrefs = {
     [PREF_GENRES]: { include: [], exclude: [] },
-    [PREF_STATUS]: "",
-    [PREF_SORT]: "POPULAR",
     [PREF_HIDE_NSFW]: true,
     [PREF_HIDE_YAOI]: true,
   };
@@ -36,16 +32,8 @@ export async function testMangaHub(): Promise<void> {
 
   await mangahub.onFormSubmitted("test", {
     [PREF_GENRES]: { include: ["romance"], exclude: [] },
-    [PREF_STATUS]: "completed",
   });
   const savedSettings = await mangahub.getSettingsPage();
-  const statusView = savedSettings.sections[0].views.find(
-    (view) => (Object.values(view)[0] as { props?: { id?: string } })?.props?.id === PREF_STATUS
-  );
-  const statusProps = statusView && Object.values(statusView)[0];
-  if ((statusProps as { props?: { currentValue?: string } } | undefined)?.props?.currentValue !== "COMPLETED") {
-    throw new Error("Expected MangaHub settings to save the status preference");
-  }
   const genreView = savedSettings.sections[0].views.find(
     (view) => (Object.values(view)[0] as { props?: { id?: string } })?.props?.id === PREF_GENRES
   );

@@ -82,7 +82,7 @@ export function buildSettingsForm(prefs: Preferences): UIForm {
       {
         header: "Library",
         footer:
-          "Content types, genres, and formats can each be included or excluded. These defaults apply to home feeds and searches when their filters are left empty. Safe Mode still hides adult titles.",
+          "These defaults apply to home feeds and searches when their filters are left empty. Safe Mode still hides adult titles.",
         views: [
           UISelect({
             id: PREF_RATINGS,
@@ -100,6 +100,12 @@ export function buildSettingsForm(prefs: Preferences): UIForm {
             defaultValue: { include: DEFAULT_TYPES, exclude: [] },
             currentValue: { include: prefs.types, exclude: [] },
           }),
+        ],
+      },
+      {
+        header: "Genres",
+        footer: "Include genres to narrow the catalog, or exclude genres to hide them from search and home feeds.",
+        views: [
           UISelect({
             id: PREF_GENRES,
             title: "Include Genres",
@@ -116,6 +122,12 @@ export function buildSettingsForm(prefs: Preferences): UIForm {
             defaultValue: { include: [], exclude: [] },
             currentValue: { include: prefs.excludedGenres, exclude: [] },
           }),
+        ],
+      },
+      {
+        header: "Formats",
+        footer: "Formats describe publication style, such as webtoon or doujinshi. Include or exclude them independently of content type.",
+        views: [
           UISelect({
             id: PREF_FORMATS,
             title: "Include Formats",

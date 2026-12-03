@@ -41,7 +41,7 @@ export async function testMangaHub(): Promise<void> {
     [PREF_EXCLUDE_GENRES]: { include: ["hentai"], exclude: [] },
   });
   const savedSettings = await mangahub.getSettingsPage();
-  const genreView = savedSettings.sections[0].views.find(
+  const genreView = savedSettings.sections.flatMap((section) => section.views).find(
     (view) => (Object.values(view)[0] as { props?: { id?: string } })?.props?.id === PREF_GENRES
   );
   const genreProps = genreView && Object.values(genreView)[0];

@@ -63,9 +63,22 @@ export function buildSettingsForm(prefs: Preferences): UIForm {
   return {
     sections: [
       {
-        header: "Search & Browse",
+        header: "Browse Filters",
         footer:
-          "Choose included and excluded genres here. These defaults apply to search and browse feeds; search filters can override them.",
+          "The origin setting applies to browse feeds. Search filters can override it.",
+        views: [
+          UIPicker({
+            id: PREF_COUNTRY,
+            title: "Origin",
+            options: countryOptions,
+            defaultValue: ANY,
+            currentValue: prefs.country || ANY,
+          }),
+        ],
+      },
+      {
+        header: "Genres",
+        footer: "Include genres to narrow the catalog, or exclude genres to hide them from search and browse feeds.",
         views: [
           UISelect({
             id: PREF_GENRES,
@@ -83,13 +96,11 @@ export function buildSettingsForm(prefs: Preferences): UIForm {
             defaultValue: { include: [], exclude: [] },
             currentValue: { include: prefs.excludeGenres, exclude: [] },
           }),
-          UIPicker({
-            id: PREF_COUNTRY,
-            title: "Origin",
-            options: countryOptions,
-            defaultValue: ANY,
-            currentValue: prefs.country || ANY,
-          }),
+        ],
+      },
+      {
+        header: "Content Visibility",
+        views: [
           UIToggle({
             id: PREF_ALLOW_ADULT,
             title: "Include Adult",

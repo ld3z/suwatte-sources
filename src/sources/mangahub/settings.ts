@@ -41,9 +41,9 @@ export function buildSettingsForm(prefs: Preferences, genres: LabeledOption[]): 
   return {
     sections: [
       {
-        header: "Search & Browse",
+        header: "Genres",
         footer:
-          "Choose included and excluded genres here. These defaults apply to search and directory feeds; search filters can override them. Selecting an adult genre shows adult results regardless of the hide toggles.",
+          "Choose included and excluded genres here. These defaults apply to search and directory feeds; search filters can override them.",
         views: [
           UISelect({
             id: PREF_GENRES,
@@ -61,6 +61,12 @@ export function buildSettingsForm(prefs: Preferences, genres: LabeledOption[]): 
             defaultValue: { include: [], exclude: [] },
             currentValue: { include: prefs.excludeGenres, exclude: [] },
           }),
+        ],
+      },
+      {
+        header: "Content Visibility",
+        footer: "Selecting an adult genre shows adult results regardless of the hide toggles.",
+        views: [
           UIToggle({
             id: PREF_HIDE_NSFW,
             title: "Hide NSFW",

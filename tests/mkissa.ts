@@ -48,14 +48,14 @@ export async function testMkissa(): Promise<void> {
     [PREF_DENY_ECCHI]: true,
   });
   const savedSettings = await mkissa.getSettingsPage();
-  const countryView = savedSettings.sections[0].views.find(
+  const countryView = savedSettings.sections.flatMap((section) => section.views).find(
     (view) => (Object.values(view)[0] as { props?: { id?: string } })?.props?.id === PREF_COUNTRY
   );
   const countryProps = countryView && Object.values(countryView)[0];
   if ((countryProps as { props?: { currentValue?: string } } | undefined)?.props?.currentValue !== "KR") {
     throw new Error("Expected MKissa settings to save the country preference");
   }
-  const genreView = savedSettings.sections[0].views.find(
+  const genreView = savedSettings.sections.flatMap((section) => section.views).find(
     (view) => (Object.values(view)[0] as { props?: { id?: string } })?.props?.id === PREF_GENRES
   );
   const genreProps = genreView && Object.values(genreView)[0];
@@ -63,7 +63,7 @@ export async function testMkissa(): Promise<void> {
   if (!savedGenres?.includes("Action")) {
     throw new Error("Expected MKissa settings to save the genre preference");
   }
-  const excludeView = savedSettings.sections[0].views.find(
+  const excludeView = savedSettings.sections.flatMap((section) => section.views).find(
     (view) => (Object.values(view)[0] as { props?: { id?: string } })?.props?.id === PREF_EXCLUDE_GENRES
   );
   const savedExcludedGenres = (excludeView && Object.values(excludeView)[0] as {

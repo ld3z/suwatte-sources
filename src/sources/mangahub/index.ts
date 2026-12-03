@@ -18,7 +18,6 @@ import {
   SortOptions,
   SourceConfiguration,
   SourceInfo,
-  ToggleFilter,
   UIForm,
 } from "@suwatte/toolchain";
 
@@ -180,8 +179,6 @@ export default class MangaHub implements Delegate {
     const filters = [
       SearchFilter("genres", "Genres", SelectFilter(options, true)),
       SearchFilter("status", "Status", PickerFilter(STATUS_OPTIONS)),
-      SearchFilter("hideNSFW", "Hide NSFW", ToggleFilter()),
-      SearchFilter("hideYaoi", "Hide Yaoi", ToggleFilter()),
     ];
     if (options.length > 0) return filters;
     return filters.slice(1);

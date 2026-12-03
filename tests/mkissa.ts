@@ -36,6 +36,10 @@ export async function testMkissa(): Promise<void> {
   for (const id of Object.keys(defaultPrefs)) {
     if (!settingIds.includes(id)) throw new Error(`Missing MKissa setting: ${id}`);
   }
+  const searchFilterIds = (await mkissa.getSearchFilters()).map((filter) => filter.id);
+  if (["allowAdult", "allowUnknown", "denyEcchi"].some((id) => searchFilterIds.includes(id))) {
+    throw new Error("Expected MKissa visibility toggles to live only in source settings");
+  }
 
   await mkissa.onFormSubmitted("test", {
     [PREF_GENRES]: { include: ["Action"], exclude: [] },

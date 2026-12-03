@@ -18,7 +18,6 @@ import {
   SortOptions,
   SourceConfiguration,
   SourceInfo,
-  ToggleFilter,
   UIForm,
 } from "@suwatte/toolchain";
 
@@ -185,9 +184,6 @@ export default class Mkissa implements Delegate {
     return [
       SearchFilter("genres", "Genres", SelectFilter(GENRES, true)),
       SearchFilter("country", "Origin", PickerFilter(COUNTRY_OPTIONS)),
-      SearchFilter("allowAdult", "Include Adult", ToggleFilter()),
-      SearchFilter("allowUnknown", "Include Unknown", ToggleFilter()),
-      SearchFilter("denyEcchi", "Hide Ecchi", ToggleFilter()),
     ];
   }
 

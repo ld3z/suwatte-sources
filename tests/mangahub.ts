@@ -31,6 +31,10 @@ export async function testMangaHub(): Promise<void> {
   for (const id of Object.keys(defaultPrefs)) {
     if (!settingIds.includes(id)) throw new Error(`Missing MangaHub setting: ${id}`);
   }
+  const searchFilterIds = (await mangahub.getSearchFilters()).map((filter) => filter.id);
+  if (["hideNSFW", "hideYaoi"].some((id) => searchFilterIds.includes(id))) {
+    throw new Error("Expected MangaHub visibility toggles to live only in source settings");
+  }
 
   await mangahub.onFormSubmitted("test", {
     [PREF_GENRES]: { include: ["romance"], exclude: [] },

@@ -27,10 +27,6 @@ export const LATEST_QUERY =
   `id,title,slug,image,latestChapter,createdDate,updatedDate,` +
   `chapters{number,title}}}`;
 
-export const LATEST_POPULAR_QUERY =
-  `{latestPopular(x:m01){id,title,slug,image,latestChapter,` +
-  `isLicensed,chapters{number,title}}}`;
-
 export const MANGA_QUERY = `query($slug:String!){manga(x:m01,slug:$slug){${MANGA_FIELDS}}}`;
 
 export const CHAPTER_QUERY =

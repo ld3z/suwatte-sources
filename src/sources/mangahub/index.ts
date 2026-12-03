@@ -47,7 +47,6 @@ import {
 import {
   CHAPTER_QUERY,
   GENRES_QUERY,
-  LATEST_POPULAR_QUERY,
   MANGA_QUERY,
   SEARCH_QUERY,
 } from "./queries";
@@ -141,13 +140,8 @@ export default class MangaHub implements Delegate {
     const feed: FeedDefinition = FEEDS.find((f) => f.id === request.key) ?? FEEDS[0];
 
     if (feed.id === "popular-updates") {
-      if (page > 1) return { items: [], isLastPage: true };
-      const data = await graphql<{ latestPopular: MangaItem[] }>(
-        this.client,
-        LATEST_POPULAR_QUERY
-      );
-      const items = (data.latestPopular ?? []).map((manga) => this.popularUpdateItem(manga));
-      return { items, isLastPage: true };
+      const prefs = await loadPreferences();
+      return this.searchLatestUpdatesUnique(page, preferenceArgs(prefs));
     }
 
     const prefs = await loadPreferences();
@@ -305,15 +299,6 @@ export default class MangaHub implements Delegate {
 
   // =============================== Helpers ===============================
 
-  private popularUpdateItem(manga: MangaItem): Item {
-    const item = toItem(manga);
-    const latest = manga.chapters?.[0];
-    return {
-      ...item,
-      subtitle: latest ? `#${latest.number} - ${latest.title}` : item.subtitle,
-    };
-  }
-
   private modFromRequest(request: SearchRequest, defaultSort: string): SearchMod {
     const key = request.sort?.key;
     return key && VALID_SORTS.has(key)
@@ -350,6 +335,60 @@ export default class MangaHub implements Delegate {
       items: rows.map(toItem),
       total: count,
       isLastPage: rows.length === 0 || page * PAGE_SIZE >= count,
+    };
+  }
+
+  /** Builds pages from the start so duplicate titles cannot reappear later. */
+  private async searchLatestUpdatesUnique(
+    page: number,
+    prefs: ReturnType<typeof preferenceArgs>
+  ): Promise<PagedItemList> {
+    const end = page * PAGE_SIZE;
+    const unique: MangaItem[] = [];
+    const seenTitles = new Set<string>();
+    const seenSlugs = new Set<string>();
+    const seenIds = new Set<number>();
+    let offset = 0;
+    let count = 0;
+
+    while (unique.length < end + 1 && offset < (count || Number.MAX_SAFE_INTEGER)) {
+      const data = await graphql<{ search: MangaList }>(this.client, SEARCH_QUERY, {
+        q: "",
+        mod: "LATEST",
+        genre: prefs.genre ?? "",
+        status: null,
+        hideNSFW: prefs.hideNSFW ?? true,
+        hideYaoi: prefs.hideYaoi ?? true,
+        alt: false,
+        limit: PAGE_SIZE,
+        offset,
+      });
+      const rows = data.search?.rows ?? [];
+      count = data.search?.count ?? 0;
+      if (rows.length === 0) break;
+
+      for (const manga of rows) {
+        const title = manga.title.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+        const slug = manga.slug.toLocaleLowerCase();
+        if (
+          !title ||
+          seenTitles.has(title) ||
+          seenIds.has(manga.id) ||
+          (slug && seenSlugs.has(slug))
+        ) continue;
+        seenTitles.add(title);
+        seenIds.add(manga.id);
+        if (slug) seenSlugs.add(slug);
+        unique.push(manga);
+      }
+      offset += rows.length;
+    }
+
+    const start = (page - 1) * PAGE_SIZE;
+    const items = unique.slice(start, start + PAGE_SIZE).map(toItem);
+    return {
+      items,
+      isLastPage: unique.length <= start + PAGE_SIZE,
     };
   }
 

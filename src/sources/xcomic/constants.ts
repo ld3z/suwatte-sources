@@ -1,6 +1,7 @@
 import { LabeledOption } from "@suwatte/toolchain";
 
 export const BASE_URL = "https://xcomic.me";
+export const ALL_LANGUAGES = "all";
 
 /** Same library, other hostnames. A blocked network can switch in settings. */
 export const MIRRORS: LabeledOption[] = [
@@ -23,6 +24,7 @@ export const DEFAULT_SORT = "field_score";
 export const PREF_MIRROR = "xcomic.mirror";
 export const PREF_RATINGS = "xcomic.ratings";
 export const PREF_TYPES = "xcomic.types";
+/** Legacy key retained so older clients can still import it; it no longer limits results. */
 export const PREF_LANGUAGES = "xcomic.languages";
 export const PREF_MERGE = "xcomic.merge";
 export const PREF_DEDUPE = "xcomic.dedupe";
@@ -80,8 +82,6 @@ export const CONTENT_RATING_OPTIONS = options([
 
 export const DEFAULT_RATINGS = CONTENT_RATING_OPTIONS.map((option) => option.id);
 export const DEFAULT_TYPES = TYPE_OPTIONS.map((option) => option.id);
-export const DEFAULT_LANGUAGES = ["en"];
-
 export const DEMOGRAPHIC_OPTIONS = options([
   ["shounen", "Shounen(B)"],
   ["shoujo", "Shoujo(G)"],

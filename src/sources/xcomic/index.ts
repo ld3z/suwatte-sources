@@ -18,6 +18,7 @@ import {
   SortOptions,
   SourceConfiguration,
   SourceInfo,
+  SourceVariant,
   TextFilter,
   UIForm,
 } from "@suwatte/toolchain";
@@ -25,6 +26,7 @@ import {
 import { query } from "./api";
 import {
   BASE_URL,
+  ALL_LANGUAGES,
   CHAPTER_COUNT_OPTIONS,
   CHAPTER_FULL_PAGE_SIZE,
   CHAPTER_PAGE_SIZE,
@@ -44,7 +46,7 @@ import {
   TYPE_OPTIONS,
   resolveMirror,
 } from "./constants";
-import { info } from "./info";
+import { info, variants } from "./info";
 import {
   allowsComic,
   editionsForTitle,
@@ -102,11 +104,21 @@ import {
 
 export default class XComic implements Delegate {
   static info: SourceInfo = info;
+  static variants: SourceVariant[] = variants;
 
   private origin = BASE_URL;
   private client = this.makeClient(BASE_URL);
+  private languages: string[];
   /** Cursor (`before`) that opens the next page of a cursor feed. */
   private cursors = new Map<string, number>();
+
+  constructor(args?: Record<string, unknown>) {
+    const language = args?.language;
+    this.languages =
+      typeof language === "string" && language && language !== ALL_LANGUAGES
+        ? [language]
+        : [];
+  }
 
   private makeClient(origin: string): Client {
     return new HttpClient({
@@ -275,7 +287,7 @@ export default class XComic implements Delegate {
     );
     const comic = data.get_comicNode?.data ?? { id: contentId, name: contentId };
     const editions = session.prefs.mergeEditions
-      ? mergedEditions(comic, session.prefs.languages)
+      ? mergedEditions(comic, session.languages)
       : [comic];
     const lists = await Promise.all(
       editions.map((edition) => this.chapterList(edition.id, session))
@@ -308,6 +320,7 @@ export default class XComic implements Delegate {
     origin: string;
     ratings: string[];
     language: string;
+    languages: string[];
   }> {
     const prefs = await loadPreferences();
     const origin = resolveMirror(prefs.mirror);
@@ -322,7 +335,8 @@ export default class XComic implements Delegate {
       prefs,
       origin,
       ratings: ratings.length > 0 ? ratings : ["safe"],
-      language: acceptLanguage(prefs.languages),
+      language: acceptLanguage(this.languages),
+      languages: this.languages,
     };
   }
 
@@ -338,16 +352,17 @@ export default class XComic implements Delegate {
   private defaults(session: {
     prefs: Preferences;
     ratings: string[];
+    languages: string[];
   }): Pick<BrowseSelect, "incTypes" | "incContentRatings" | "incTLangs"> {
     return {
       incTypes: session.prefs.types,
       incContentRatings: session.ratings,
-      incTLangs: session.prefs.languages,
+      incTLangs: session.languages,
     };
   }
 
   private async browse(
-    session: { origin: string; prefs: Preferences; language: string },
+    session: { origin: string; prefs: Preferences; language: string; languages: string[] },
     select: BrowseSelect,
     everyEdition: boolean
   ): Promise<PagedItemList> {
@@ -361,7 +376,7 @@ export default class XComic implements Delegate {
   }
 
   private async latestUploads(
-    session: { origin: string; prefs: Preferences; ratings: string[]; language: string },
+    session: { origin: string; prefs: Preferences; ratings: string[]; language: string; languages: string[] },
     page: number
   ): Promise<PagedItemList> {
     await this.ensureCursor("latest", page, (current) => this.latestPage(session, current));
@@ -369,7 +384,7 @@ export default class XComic implements Delegate {
   }
 
   private async latestPage(
-    session: { origin: string; prefs: Preferences; ratings: string[]; language: string },
+    session: { origin: string; prefs: Preferences; ratings: string[]; language: string; languages: string[] },
     page: number
   ): Promise<PagedItemList> {
     const before = page > 1 ? this.cursors.get(this.cursorKey("latest", page)) : undefined;
@@ -404,7 +419,7 @@ export default class XComic implements Delegate {
   }
 
   private async recentlyAdded(
-    session: { origin: string; prefs: Preferences; ratings: string[]; language: string },
+    session: { origin: string; prefs: Preferences; ratings: string[]; language: string; languages: string[] },
     page: number
   ): Promise<PagedItemList> {
     await this.ensureCursor("recent", page, (current) => this.recentPage(session, current));
@@ -412,7 +427,7 @@ export default class XComic implements Delegate {
   }
 
   private async recentPage(
-    session: { origin: string; prefs: Preferences; ratings: string[]; language: string },
+    session: { origin: string; prefs: Preferences; ratings: string[]; language: string; languages: string[] },
     page: number
   ): Promise<PagedItemList> {
     const before = page > 1 ? this.cursors.get(this.cursorKey("recent", page)) : undefined;
@@ -473,11 +488,15 @@ export default class XComic implements Delegate {
     return `${feed}:${page}`;
   }
 
-  private feedFilter(session: { prefs: Preferences; ratings: string[] }): (comic: ComicData) => boolean {
+  private feedFilter(session: {
+    prefs: Preferences;
+    ratings: string[];
+    languages: string[];
+  }): (comic: ComicData) => boolean {
     const filters: ContentDefaults = {
       types: session.prefs.types,
       ratings: session.ratings,
-      languages: session.prefs.languages,
+      languages: session.languages,
     };
     return (comic) => allowsComic(comic, filters);
   }
@@ -524,7 +543,7 @@ export default class XComic implements Delegate {
 
   private async linkedItem(
     queryText: string,
-    session: { origin: string; prefs: Preferences; language: string }
+    session: { origin: string; prefs: Preferences; language: string; languages: string[] }
   ): Promise<ReturnType<typeof toItem> | null> {
     const link = parseDeepLink(queryText);
     if (!link) return null;
@@ -551,7 +570,7 @@ export default class XComic implements Delegate {
 
   private async editionOf(
     titleId: string,
-    session: { prefs: Preferences; language: string }
+    session: { prefs: Preferences; language: string; languages: string[] }
   ): Promise<string | null> {
     const data = await query<TitleNodeResponse>(
       this.client,
@@ -560,7 +579,7 @@ export default class XComic implements Delegate {
       session.language
     );
     const editions = (data.get_title_titleNode?.comicNodes ?? []).map((node) => node.data);
-    return rankEditions(editions, session.prefs.languages)[0]?.id ?? null;
+    return rankEditions(editions, session.languages)[0]?.id ?? null;
   }
 
   private async editionOfChapter(chapterId: string, language: string): Promise<string | null> {

@@ -1,9 +1,9 @@
 import emulate from "@suwatte/toolchain/emulator";
 import { wrapDelegateWithValidation } from "@suwatte/toolchain/validate";
+import { readSourceVariants } from "@suwatte/toolchain/runtime";
 import XComic from "../src/sources/xcomic";
 import {
   PREF_DEDUPE,
-  PREF_LANGUAGES,
   PREF_MERGE,
   PREF_MIRROR,
   PREF_RATINGS,
@@ -19,6 +19,15 @@ export async function testXComic(): Promise<void> {
   console.log("\n==================================================");
   console.log("Testing xComic...");
   console.log("==================================================");
+  const variants = readSourceVariants(XComic as any);
+  if (
+    variants.length < 3 ||
+    variants[0].id !== "all.ldez.xcomic" ||
+    variants[0].args?.language !== "all" ||
+    !variants.some((variant) => variant.id === "fr.ldez.xcomic" && variant.args?.language === "fr")
+  ) {
+    throw new Error("Expected an all-languages xComic variant plus language-specific variants");
+  }
   const source = wrapDelegateWithValidation(emulate(XComic), "xComic");
 
   const filters = await source.getSearchFilters();
@@ -40,12 +49,14 @@ export async function testXComic(): Promise<void> {
     PREF_MIRROR,
     PREF_RATINGS,
     PREF_TYPES,
-    PREF_LANGUAGES,
     PREF_MERGE,
     PREF_DEDUPE,
     PREF_SHOW_TEAM,
   ]) {
     if (!settingIds.includes(id)) throw new Error(`Missing xComic setting: ${id}`);
+  }
+  if (settingIds.includes("xcomic.languages")) {
+    throw new Error("Expected xComic to include all translation languages without a settings selector");
   }
 
   // One edition keeps the chapter request to a single list. Merging pulls every team.
@@ -53,7 +64,6 @@ export async function testXComic(): Promise<void> {
     [PREF_MERGE]: false,
     [PREF_DEDUPE]: true,
     [PREF_SHOW_TEAM]: true,
-    [PREF_LANGUAGES]: { include: ["en"], exclude: [] },
     [PREF_RATINGS]: { include: ["safe"], exclude: [] },
   });
 

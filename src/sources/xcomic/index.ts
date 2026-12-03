@@ -194,7 +194,7 @@ export default class XComic implements Delegate {
   async getSearchFilters(): Promise<SearchFilter[]> {
     return [
       SearchFilter("ratings", "Content Rating", SelectFilter(CONTENT_RATING_OPTIONS, false)),
-      SearchFilter("types", "Type", SelectFilter(TYPE_OPTIONS, false)),
+      SearchFilter("types", "Formats", SelectFilter(TYPE_OPTIONS, false)),
       SearchFilter("demographics", "Demographics", SelectFilter(DEMOGRAPHIC_OPTIONS, false)),
       SearchFilter("genres", "Genres", SelectFilter(GENRE_OPTIONS, true)),
       SearchFilter("formats", "Formats", SelectFilter(FORMAT_OPTIONS, true)),
@@ -242,9 +242,19 @@ export default class XComic implements Delegate {
         incTLangs: chosenOrDefault(included(filters.languages), defaults.incTLangs),
         incOLangs: included(filters.original_languages),
         incDemographics: included(filters.demographics),
-        incGenres: [...included(genres), ...included(formats)],
+        incGenres: [
+          ...(included(genres).length ? included(genres) : defaults.incGenres),
+          ...included(formats),
+        ],
         excGenres: [...excluded(genres), ...excluded(formats)],
-        incGenresMode: filters.genre_mode === "or" ? "or" : "and",
+        incGenresMode:
+          filters.genre_mode === "or"
+            ? "or"
+            : filters.genre_mode === "and"
+              ? "and"
+              : included(genres).length || !defaults.incGenres.length
+                ? "and"
+                : "or",
         excGenresMode: filters.exclude_mode === "and" ? "and" : "or",
         origStatus: included(filters.status),
         chapCount: chapterCount && chapterCount !== "any" ? chapterCount : "",
@@ -353,11 +363,13 @@ export default class XComic implements Delegate {
     prefs: Preferences;
     ratings: string[];
     languages: string[];
-  }): Pick<BrowseSelect, "incTypes" | "incContentRatings" | "incTLangs"> {
+  }): Pick<BrowseSelect, "incTypes" | "incContentRatings" | "incTLangs" | "incGenres" | "incGenresMode"> {
     return {
       incTypes: session.prefs.types,
       incContentRatings: session.ratings,
       incTLangs: session.languages,
+      incGenres: session.prefs.genres,
+      incGenresMode: "or",
     };
   }
 
@@ -497,6 +509,7 @@ export default class XComic implements Delegate {
       types: session.prefs.types,
       ratings: session.ratings,
       languages: session.languages,
+      genres: session.prefs.genres,
     };
     return (comic) => allowsComic(comic, filters);
   }

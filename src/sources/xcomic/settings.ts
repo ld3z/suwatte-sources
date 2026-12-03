@@ -4,10 +4,12 @@ import {
   CONTENT_RATING_OPTIONS,
   DEFAULT_RATINGS,
   DEFAULT_TYPES,
+  GENRE_OPTIONS,
   MIRRORS,
   PREF_DEDUPE,
   PREF_MERGE,
   PREF_MIRROR,
+  PREF_GENRES,
   PREF_RATINGS,
   PREF_SHOW_TEAM,
   PREF_TYPES,
@@ -20,16 +22,18 @@ export interface Preferences {
   mirror: string;
   ratings: string[];
   types: string[];
+  genres: string[];
   mergeEditions: boolean;
   deduplicateChapters: boolean;
   showTeam: boolean;
 }
 
 export async function loadPreferences(): Promise<Preferences> {
-  const [mirror, ratings, types, merge, dedupe, showTeam] = await Promise.all([
+  const [mirror, ratings, types, genres, merge, dedupe, showTeam] = await Promise.all([
     ObjectStore.string(PREF_MIRROR),
     ObjectStore.stringArray(PREF_RATINGS),
     ObjectStore.stringArray(PREF_TYPES),
+    ObjectStore.stringArray(PREF_GENRES),
     ObjectStore.boolean(PREF_MERGE),
     ObjectStore.boolean(PREF_DEDUPE),
     ObjectStore.boolean(PREF_SHOW_TEAM),
@@ -39,6 +43,7 @@ export async function loadPreferences(): Promise<Preferences> {
     mirror: resolveMirror(mirror),
     ratings: ratings?.length ? ratings : DEFAULT_RATINGS,
     types: types?.length ? types : DEFAULT_TYPES,
+    genres: genres ?? [],
     mergeEditions: merge ?? true,
     deduplicateChapters: dedupe ?? true,
     showTeam: showTeam ?? true,
@@ -64,7 +69,7 @@ export function buildSettingsForm(prefs: Preferences): UIForm {
       {
         header: "Library",
         footer:
-          "Applied to the home feeds and to search when those filters are left empty. Safe Mode still hides adult titles.",
+          "Applied to the home feeds and to search when genre filters are left empty. Safe Mode still hides adult titles.",
         views: [
           UISelect({
             id: PREF_RATINGS,
@@ -76,11 +81,19 @@ export function buildSettingsForm(prefs: Preferences): UIForm {
           }),
           UISelect({
             id: PREF_TYPES,
-            title: "Types",
+            title: "Formats",
             options: TYPE_OPTIONS,
             exclude: false,
             defaultValue: { include: DEFAULT_TYPES, exclude: [] },
             currentValue: { include: prefs.types, exclude: [] },
+          }),
+          UISelect({
+            id: PREF_GENRES,
+            title: "Genres",
+            options: GENRE_OPTIONS,
+            exclude: false,
+            defaultValue: { include: [], exclude: [] },
+            currentValue: { include: prefs.genres, exclude: [] },
           }),
         ],
       },
@@ -116,10 +129,12 @@ export function buildSettingsForm(prefs: Preferences): UIForm {
 export async function savePreferences(data: Record<string, unknown>): Promise<void> {
   const ratings = included(data[PREF_RATINGS]);
   const types = included(data[PREF_TYPES]);
+  const genres = included(data[PREF_GENRES]);
   const updates: [string, unknown][] = [
     [PREF_MIRROR, typeof data[PREF_MIRROR] === "string" ? data[PREF_MIRROR] : undefined],
     [PREF_RATINGS, ratings.length ? ratings : undefined],
     [PREF_TYPES, types.length ? types : undefined],
+    [PREF_GENRES, PREF_GENRES in data ? genres : undefined],
     [PREF_MERGE, typeof data[PREF_MERGE] === "boolean" ? data[PREF_MERGE] : undefined],
     [PREF_DEDUPE, typeof data[PREF_DEDUPE] === "boolean" ? data[PREF_DEDUPE] : undefined],
     [PREF_SHOW_TEAM, typeof data[PREF_SHOW_TEAM] === "boolean" ? data[PREF_SHOW_TEAM] : undefined],

@@ -4,6 +4,7 @@ import { readSourceVariants } from "@suwatte/toolchain/runtime";
 import XComic from "../src/sources/xcomic";
 import {
   PREF_DEDUPE,
+  PREF_GENRES,
   PREF_MERGE,
   PREF_MIRROR,
   PREF_RATINGS,
@@ -49,6 +50,7 @@ export async function testXComic(): Promise<void> {
     PREF_MIRROR,
     PREF_RATINGS,
     PREF_TYPES,
+    PREF_GENRES,
     PREF_MERGE,
     PREF_DEDUPE,
     PREF_SHOW_TEAM,
@@ -64,8 +66,18 @@ export async function testXComic(): Promise<void> {
     [PREF_MERGE]: false,
     [PREF_DEDUPE]: true,
     [PREF_SHOW_TEAM]: true,
+    [PREF_GENRES]: { include: ["action"], exclude: [] },
     [PREF_RATINGS]: { include: ["safe"], exclude: [] },
   });
+  const genreSettings = await source.getSettingsPage();
+  const genreView = genreSettings.sections.flatMap((section) => section.views).find(
+    (view) => (Object.values(view)[0] as { props?: { id?: string } })?.props?.id === PREF_GENRES
+  );
+  const savedGenres = (genreView && Object.values(genreView)[0] as {
+    props?: { currentValue?: { include?: string[] } };
+  } | undefined)?.props?.currentValue?.include;
+  if (!savedGenres?.includes("action")) throw new Error("Expected xComic to save the genre setting");
+  await source.onFormSubmitted("reset-genres", { [PREF_GENRES]: { include: [], exclude: [] } });
 
   console.log("\n1. Testing getHomePage & getItemList...");
   const home = await source.getHomePage();
@@ -82,6 +94,17 @@ export async function testXComic(): Promise<void> {
   if (!popularPage.items.length || popularPage.items[0].id === popularFirst) {
     throw new Error("Expected xComic highest-rated page 2 to move on");
   }
+
+  await source.onFormSubmitted("genre-feed", { [PREF_GENRES]: { include: ["action"], exclude: [] } });
+  const genreFeed = await source.getItemList({ key: "score" }, 1);
+  if (!genreFeed.items.length) throw new Error("Expected xComic genre setting to filter the home feed");
+  for (const item of genreFeed.items.slice(0, 3)) {
+    const content = await source.getContent(item.id);
+    if (!content.genres?.some((genre) => genre.id === "action")) {
+      throw new Error(`xComic genre setting returned a title without Action: ${item.title}`);
+    }
+  }
+  await source.onFormSubmitted("reset-genres", { [PREF_GENRES]: { include: [], exclude: [] } });
 
   console.log("\n2. Testing getSearchResults...");
   const search = await source.getSearchResults({ query: "ultraman" }, 1);

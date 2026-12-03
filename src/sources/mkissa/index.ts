@@ -7,6 +7,7 @@ import {
   Delegate,
   HomePage,
   HttpClient as Client,
+  Item,
   ItemListRequest,
   NetworkRequest,
   PagedItemList,

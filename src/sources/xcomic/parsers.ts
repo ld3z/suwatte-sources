@@ -262,16 +262,18 @@ export function publishedAt(chapter: ChapterData): number {
 
 export function allowsComic(
   comic: ComicData,
-  filters: { types: string[]; ratings: string[]; languages: string[] }
+  filters: { types: string[]; ratings: string[]; languages: string[]; genres?: string[] }
 ): boolean {
   const type = (comic.type ?? "").toLowerCase();
   const language = (comic.translatedLanguage ?? "").toLowerCase();
   const types = new Set(filters.types.map((value) => value.toLowerCase()));
   const languages = new Set(filters.languages.map((value) => value.toLowerCase()));
   const ratings = new Set(filters.ratings.map((value) => value.toLowerCase()));
+  const genres = new Set((filters.genres ?? []).map((value) => value.toLowerCase()));
   return (
     (types.size === 0 || !type || types.has(type)) &&
     (languages.size === 0 || !language || languages.has(language)) &&
+    (genres.size === 0 || (comic.genres ?? []).some((genre) => genres.has(genre.toLowerCase()))) &&
     ratings.has(ratingKey(comic))
   );
 }

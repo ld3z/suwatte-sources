@@ -48,6 +48,16 @@ export const STATUS_OPTIONS: LabeledOption[] = [
   { id: "CANCELLED", title: "Cancelled" },
 ];
 
+export const VALID_SORTS = new Set(SORT_OPTIONS.map((option) => option.id));
+export const VALID_STATUSES = new Set(STATUS_OPTIONS.map((option) => option.id));
+
+/** Settings keys; these hold the defaults used when a search has no explicit filter. */
+export const PREF_GENRES = "mangahub.genres";
+export const PREF_STATUS = "mangahub.status";
+export const PREF_SORT = "mangahub.sort";
+export const PREF_HIDE_NSFW = "mangahub.hideNSFW";
+export const PREF_HIDE_YAOI = "mangahub.hideYaoi";
+
 /** Genre slugs the site hides by default in its own directory. */
 export const ADULT_GENRE_SLUGS = new Set([
   "erotica",

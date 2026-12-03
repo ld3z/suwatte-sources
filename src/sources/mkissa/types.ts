@@ -101,3 +101,13 @@ export type ChapterPages = {
   pageInfo?: { total?: number } | null;
   manga?: Manga | null;
 };
+
+/** `chaptersForRead` returns one edge per scanlation group, each with its own upload time. */
+export type ChapterDateEdge = {
+  uploadDate?: DatePart | null;
+  chapterAiredDateString?: string | null;
+};
+
+export type ChapterDateConnection = {
+  edges?: ChapterDateEdge[] | null;
+} | null;

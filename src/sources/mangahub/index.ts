@@ -19,6 +19,7 @@ import {
   SourceConfiguration,
   SourceInfo,
   ToggleFilter,
+  UIForm,
 } from "@suwatte/toolchain";
 
 import { graphql } from "./api";
@@ -30,8 +31,9 @@ import {
   PAGE_SIZE,
   SearchMod,
   SORT_OPTIONS,
-  SORT_RELEVANCE,
   STATUS_OPTIONS,
+  VALID_SORTS,
+  VALID_STATUSES,
 } from "./constants";
 import { info } from "./info";
 import {
@@ -50,6 +52,12 @@ import {
   SEARCH_QUERY,
 } from "./queries";
 import {
+  buildSettingsForm,
+  loadPreferences,
+  Preferences,
+  savePreferences,
+} from "./settings";
+import {
   ChapterDetail,
   Genre,
   MangaDetail,
@@ -59,8 +67,16 @@ import {
 
 const MANGA_CACHE_MS = 60_000;
 const MANGA_CACHE_SIZE = 12;
-const VALID_MODS = new Set(SORT_OPTIONS.map((option) => option.id));
-const VALID_STATUSES = new Set(STATUS_OPTIONS.map((option) => option.id));
+/** Settings act as defaults for both search and directory feeds. */
+function preferenceArgs(prefs: Preferences) {
+  const showAdult = prefs.genres.some((id) => ADULT_GENRE_SLUGS.has(id));
+  return {
+    genre: prefs.genres.join(",") || undefined,
+    status: prefs.status || undefined,
+    hideNSFW: showAdult ? false : prefs.hideNSFW,
+    hideYaoi: showAdult ? false : prefs.hideYaoi,
+  };
+}
 
 export default class MangaHub implements Delegate {
   static info: SourceInfo = info;
@@ -87,6 +103,25 @@ export default class MangaHub implements Delegate {
     return {
       imageReferer: `${BASE_URL}/`,
     };
+  }
+
+  // =============================== Settings ================================
+
+  async getSettingsPage(): Promise<UIForm> {
+    const [prefs, genres] = await Promise.all([
+      loadPreferences(),
+      this.getGenres(),
+    ]);
+    return buildSettingsForm(
+      prefs,
+      genres
+        .filter((genre) => genre.count > 0)
+        .map((genre) => ({ id: genre.slug, title: genre.title }))
+    );
+  }
+
+  async onFormSubmitted(_id: string, data: Record<string, unknown>): Promise<void> {
+    await savePreferences(data);
   }
 
   // =============================== Home Page ===============================
@@ -128,11 +163,11 @@ export default class MangaHub implements Delegate {
       };
     }
 
+    const prefs = await loadPreferences();
     const list = await this.search(
       {
         mod: feed.mod ?? "POPULAR",
-        hideNSFW: true,
-        hideYaoi: true,
+        ...preferenceArgs(prefs),
       },
       page
     );
@@ -177,27 +212,30 @@ export default class MangaHub implements Delegate {
       }
     }
 
-    const mod = this.modFromRequest(request);
+    const prefs = await loadPreferences();
+    const defaults = preferenceArgs(prefs);
+    const mod = this.modFromRequest(request, prefs.sort);
     const filters = (request.filters ?? {}) as Record<string, unknown>;
-    const selectedGenres = (filters["genres"] as { include?: string[] } | undefined)?.include ?? [];
-    const genre = selectedGenres.filter(Boolean).join(",") || undefined;
+    const requestedGenres = (filters["genres"] as { include?: string[] } | undefined)?.include;
+    const selectedGenres = requestedGenres?.filter(Boolean).length
+      ? requestedGenres.filter(Boolean)
+      : prefs.genres;
+    const genre = selectedGenres.join(",") || undefined;
     const statusValue = filters["status"];
-    const status =
-      typeof statusValue === "string" && VALID_STATUSES.has(statusValue)
-        ? statusValue
-        : undefined;
+    const normalizedStatus = typeof statusValue === "string" ? statusValue.toUpperCase() : "";
+    const status = VALID_STATUSES.has(normalizedStatus) ? normalizedStatus : defaults.status;
     // Selecting an adult genre implies the user wants those results visible.
     const showAdult = selectedGenres.some((value) => ADULT_GENRE_SLUGS.has(value));
     const hideNSFW = showAdult
       ? false
-      : filters["hideNSFW"] === undefined
-        ? true
-        : Boolean(filters["hideNSFW"]);
+      : typeof filters["hideNSFW"] === "boolean"
+        ? filters["hideNSFW"]
+        : defaults.hideNSFW;
     const hideYaoi = showAdult
       ? false
-      : filters["hideYaoi"] === undefined
-        ? true
-        : Boolean(filters["hideYaoi"]);
+      : typeof filters["hideYaoi"] === "boolean"
+        ? filters["hideYaoi"]
+        : defaults.hideYaoi;
 
     const results = await this.search(
       {
@@ -282,9 +320,11 @@ export default class MangaHub implements Delegate {
     };
   }
 
-  private modFromRequest(request: SearchRequest): SearchMod {
+  private modFromRequest(request: SearchRequest, defaultSort: string): SearchMod {
     const key = request.sort?.key;
-    return key && VALID_MODS.has(key) ? (key as SearchMod) : SORT_RELEVANCE;
+    return key && VALID_SORTS.has(key)
+      ? (key as SearchMod)
+      : (defaultSort as SearchMod);
   }
 
   private async search(

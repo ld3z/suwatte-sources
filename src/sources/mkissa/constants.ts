@@ -31,6 +31,20 @@ export const API_HASH = {
 
 export const PAGE_SIZE = 26;
 export const POPULAR_SIZE = 20;
+/**
+ * Most chapter dates come from one bulk range query. The fallback per-chapter
+ * lookup is throttled by the API to roughly three calls per five seconds.
+ */
+export const CHAPTER_DATE_BATCH = 3;
+export const CHAPTER_DATE_DELAY_MS = 5_500;
+
+/** Settings keys; these hold defaults for browse feeds and search. */
+export const PREF_GENRES = "mkissa.genres";
+export const PREF_COUNTRY = "mkissa.country";
+export const PREF_SORT = "mkissa.sort";
+export const PREF_ALLOW_ADULT = "mkissa.allowAdult";
+export const PREF_ALLOW_UNKNOWN = "mkissa.allowUnknown";
+export const PREF_DENY_ECCHI = "mkissa.denyEcchi";
 
 export type FeedKind = "latest" | "popular" | "top" | "community";
 

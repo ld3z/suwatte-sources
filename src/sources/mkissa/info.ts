@@ -4,7 +4,7 @@ import { BASE_URL } from "./constants";
 export const info: SourceInfo = {
   id: "en.ldez.mkissa",
   name: "MKissa",
-  version: 1.0,
+  version: 1.1,
   website: `${BASE_URL}/manga`,
   languages: ["en"],
   rating: ContentRating.MATURE,

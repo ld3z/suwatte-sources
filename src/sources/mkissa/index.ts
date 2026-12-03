@@ -18,6 +18,7 @@ import {
   SourceConfiguration,
   SourceInfo,
   ToggleFilter,
+  UIForm,
 } from "@suwatte/toolchain";
 
 import { MkissaApi } from "./api";
@@ -35,6 +36,7 @@ import {
 } from "./constants";
 import { info } from "./info";
 import {
+  dateFrom,
   parseChapterId,
   parseDeepLink,
   toChapterPages,
@@ -45,6 +47,12 @@ import {
   toItems,
   toPopularItem,
 } from "./parsers";
+import {
+  buildSettingsForm,
+  loadPreferences,
+  Preferences,
+  savePreferences,
+} from "./settings";
 import { ChapterPages, CommunityRail, Manga, MangaList, PopularEntry } from "./types";
 
 const DETAIL_CACHE_MS = 60_000;
@@ -82,6 +90,16 @@ export default class Mkissa implements Delegate {
     return { imageReferer: `${BASE_URL}/` };
   }
 
+  // =============================== Settings ================================
+
+  async getSettingsPage(): Promise<UIForm> {
+    return buildSettingsForm(await loadPreferences());
+  }
+
+  async onFormSubmitted(_id: string, data: Record<string, unknown>): Promise<void> {
+    await savePreferences(data);
+  }
+
   async willRequestImage(request: NetworkRequest): Promise<NetworkRequest> {
     return {
       ...request,
@@ -106,6 +124,7 @@ export default class Mkissa implements Delegate {
 
   async getItemList(request: ItemListRequest, page: number): Promise<PagedItemList> {
     const feed = FEEDS.find((candidate) => candidate.id === request.key) ?? FEEDS[0];
+    const prefs = await loadPreferences();
     if (feed.id === "popular") {
       const data = await this.api.query<{
         queryPopular?: { total?: number; recommendations?: PopularEntry[] } | null;
@@ -114,8 +133,8 @@ export default class Mkissa implements Delegate {
         size: POPULAR_SIZE,
         dateRange: 1,
         page,
-        allowAdult: false,
-        allowUnknown: false,
+        allowAdult: prefs.allowAdult,
+        allowUnknown: prefs.allowUnknown,
       });
       const items = (data.queryPopular?.recommendations ?? [])
         .map(toPopularItem)
@@ -127,16 +146,16 @@ export default class Mkissa implements Delegate {
       if (page > 1) return { items: [], isLastPage: true };
       const data = await this.api.query<{ communityRecommendRail?: CommunityRail }>(
         API_HASH.community,
-        { size: 24, allowAdult: false, denyEcchi: false }
+        { size: 24, allowAdult: prefs.allowAdult, denyEcchi: prefs.denyEcchi }
       );
       return { items: toCommunityItems(data.communityRecommendRail ?? {}), isLastPage: true };
     }
     const list = await this.browse(
       {
-        sortBy: feed.sortBy,
-        allowAdult: false,
-        allowUnknown: false,
-        denyEcchi: false,
+        sortBy: feed.sortBy ?? (prefs.sort || undefined),
+        allowAdult: prefs.allowAdult,
+        allowUnknown: prefs.allowUnknown,
+        denyEcchi: prefs.denyEcchi,
       },
       page
     );
@@ -171,17 +190,25 @@ export default class Mkissa implements Delegate {
       }
     }
 
+    const prefs = await loadPreferences();
     const filters = (request.filters ?? {}) as SearchFilters;
     const key = request.sort?.key;
+    const requestedGenres = filters.genres?.include?.filter(Boolean);
     return this.browse(
       {
         query: query || undefined,
-        sortBy: key && VALID_SORTS.has(key) ? key : undefined,
-        genres: filters.genres?.include?.filter(Boolean),
-        country: filters.country && VALID_COUNTRIES.has(filters.country) ? filters.country : undefined,
-        allowAdult: Boolean(filters.allowAdult),
-        allowUnknown: Boolean(filters.allowUnknown),
-        denyEcchi: Boolean(filters.denyEcchi),
+        sortBy: key && VALID_SORTS.has(key) ? key : prefs.sort || undefined,
+        genres: requestedGenres?.length ? requestedGenres : prefs.genres,
+        country:
+          filters.country && VALID_COUNTRIES.has(filters.country)
+            ? filters.country
+            : prefs.country || undefined,
+        allowAdult:
+          typeof filters.allowAdult === "boolean" ? filters.allowAdult : prefs.allowAdult,
+        allowUnknown:
+          typeof filters.allowUnknown === "boolean" ? filters.allowUnknown : prefs.allowUnknown,
+        denyEcchi:
+          typeof filters.denyEcchi === "boolean" ? filters.denyEcchi : prefs.denyEcchi,
       },
       page
     );
@@ -200,7 +227,30 @@ export default class Mkissa implements Delegate {
   async getChapters(contentId: string): Promise<Chapter[]> {
     const manga = await this.fetchManga(contentId);
     if (!manga) throw new Error(`Manga not found: ${BASE_URL}/manga/${contentId}`);
-    return toChapters(manga);
+    const chapters = toChapters(manga);
+
+    // The detail query only lists chapter numbers; upload times come from
+    // chaptersForRead. Dates are best-effort so a metadata failure never
+    // removes chapters from the list.
+    try {
+      const dates = await this.api.chapterDates(
+        manga._id,
+        chapters.map((chapter) => {
+          const parsed = parseChapterId(chapter.id);
+          return { chapter: parsed.chapter, type: parsed.type };
+        })
+      );
+      for (const chapter of chapters) {
+        const date = dates.get(chapter.id);
+        if (date) chapter.date = date;
+      }
+    } catch {
+      // Keep the undated chapters.
+    }
+    if (chapters[0] && !chapters[0].date) {
+      chapters[0].date = dateFrom(manga.lastChapterDate?.sub);
+    }
+    return chapters;
   }
 
   // ============================ Chapter Pages =============================

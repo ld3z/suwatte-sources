@@ -2,6 +2,13 @@ import emulate from "@suwatte/toolchain/emulator";
 import { ContentStatus } from "@suwatte/toolchain";
 import { wrapDelegateWithValidation } from "@suwatte/toolchain/validate";
 import MangaHub from "../src/sources/mangahub";
+import {
+  PREF_GENRES,
+  PREF_HIDE_NSFW,
+  PREF_HIDE_YAOI,
+  PREF_SORT,
+  PREF_STATUS,
+} from "../src/sources/mangahub/constants";
 import { runWhenDirect } from "./support";
 
 export async function testMangaHub(): Promise<void> {
@@ -9,6 +16,45 @@ export async function testMangaHub(): Promise<void> {
   console.log("Testing MangaHub...");
   console.log("==================================================");
   const mangahub = wrapDelegateWithValidation(emulate(MangaHub), "MangaHub");
+
+  const defaultPrefs = {
+    [PREF_GENRES]: { include: [], exclude: [] },
+    [PREF_STATUS]: "",
+    [PREF_SORT]: "POPULAR",
+    [PREF_HIDE_NSFW]: true,
+    [PREF_HIDE_YAOI]: true,
+  };
+  await mangahub.onFormSubmitted("reset", defaultPrefs);
+  const settings = await mangahub.getSettingsPage();
+  const settingIds = settings.sections.flatMap((section) =>
+    section.views.map((view) => (Object.values(view)[0] as { props?: { id?: string } })?.props?.id)
+  );
+  console.log("Settings controls:", settingIds);
+  for (const id of Object.keys(defaultPrefs)) {
+    if (!settingIds.includes(id)) throw new Error(`Missing MangaHub setting: ${id}`);
+  }
+
+  await mangahub.onFormSubmitted("test", {
+    [PREF_GENRES]: { include: ["romance"], exclude: [] },
+    [PREF_STATUS]: "completed",
+  });
+  const savedSettings = await mangahub.getSettingsPage();
+  const statusView = savedSettings.sections[0].views.find(
+    (view) => (Object.values(view)[0] as { props?: { id?: string } })?.props?.id === PREF_STATUS
+  );
+  const statusProps = statusView && Object.values(statusView)[0];
+  if ((statusProps as { props?: { currentValue?: string } } | undefined)?.props?.currentValue !== "COMPLETED") {
+    throw new Error("Expected MangaHub settings to save the status preference");
+  }
+  const genreView = savedSettings.sections[0].views.find(
+    (view) => (Object.values(view)[0] as { props?: { id?: string } })?.props?.id === PREF_GENRES
+  );
+  const genreProps = genreView && Object.values(genreView)[0];
+  const savedGenres = (genreProps as { props?: { currentValue?: { include?: string[] } } } | undefined)?.props?.currentValue?.include;
+  if (!savedGenres?.includes("romance")) {
+    throw new Error("Expected MangaHub settings to save the genre preference");
+  }
+  await mangahub.onFormSubmitted("reset", defaultPrefs);
 
   console.log("\n1. Testing getHomePage & getItemList...");
   const home = await mangahub.getHomePage();

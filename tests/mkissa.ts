@@ -1,6 +1,14 @@
 import emulate from "@suwatte/toolchain/emulator";
 import { wrapDelegateWithValidation } from "@suwatte/toolchain/validate";
 import Mkissa from "../src/sources/mkissa";
+import {
+  PREF_ALLOW_ADULT,
+  PREF_ALLOW_UNKNOWN,
+  PREF_COUNTRY,
+  PREF_DENY_ECCHI,
+  PREF_GENRES,
+  PREF_SORT,
+} from "../src/sources/mkissa/constants";
 import { runWhenDirect } from "./support";
 
 const MANGA_ID = "JfBJYbvquAB5JTtqk";
@@ -10,6 +18,47 @@ export async function testMkissa(): Promise<void> {
   console.log("Testing MKissa...");
   console.log("==================================================");
   const mkissa = wrapDelegateWithValidation(emulate(Mkissa), "MKissa");
+
+  const defaultPrefs = {
+    [PREF_GENRES]: { include: [], exclude: [] },
+    [PREF_COUNTRY]: "",
+    [PREF_SORT]: "",
+    [PREF_ALLOW_ADULT]: false,
+    [PREF_ALLOW_UNKNOWN]: false,
+    [PREF_DENY_ECCHI]: false,
+  };
+  await mkissa.onFormSubmitted("reset", defaultPrefs);
+  const settings = await mkissa.getSettingsPage();
+  const settingIds = settings.sections.flatMap((section) =>
+    section.views.map((view) => (Object.values(view)[0] as { props?: { id?: string } })?.props?.id)
+  );
+  console.log("Settings controls:", settingIds);
+  for (const id of Object.keys(defaultPrefs)) {
+    if (!settingIds.includes(id)) throw new Error(`Missing MKissa setting: ${id}`);
+  }
+
+  await mkissa.onFormSubmitted("test", {
+    [PREF_GENRES]: { include: ["Action"], exclude: [] },
+    [PREF_COUNTRY]: "KR",
+    [PREF_DENY_ECCHI]: true,
+  });
+  const savedSettings = await mkissa.getSettingsPage();
+  const countryView = savedSettings.sections[0].views.find(
+    (view) => (Object.values(view)[0] as { props?: { id?: string } })?.props?.id === PREF_COUNTRY
+  );
+  const countryProps = countryView && Object.values(countryView)[0];
+  if ((countryProps as { props?: { currentValue?: string } } | undefined)?.props?.currentValue !== "KR") {
+    throw new Error("Expected MKissa settings to save the country preference");
+  }
+  const genreView = savedSettings.sections[0].views.find(
+    (view) => (Object.values(view)[0] as { props?: { id?: string } })?.props?.id === PREF_GENRES
+  );
+  const genreProps = genreView && Object.values(genreView)[0];
+  const savedGenres = (genreProps as { props?: { currentValue?: { include?: string[] } } } | undefined)?.props?.currentValue?.include;
+  if (!savedGenres?.includes("Action")) {
+    throw new Error("Expected MKissa settings to save the genre preference");
+  }
+  await mkissa.onFormSubmitted("reset", defaultPrefs);
 
   console.log("\n1. Testing getHomePage & getItemList...");
   const home = await mkissa.getHomePage();
@@ -54,8 +103,19 @@ export async function testMkissa(): Promise<void> {
   if (!content.title || !content.summary) throw new Error("Expected MKissa content metadata");
 
   const chapters = await mkissa.getChapters(MANGA_ID);
-  console.log("Chapters:", chapters.length, "| latest:", chapters[0]?.id);
+  const dated = chapters.filter((chapter) => chapter.date instanceof Date);
+  console.log(
+    "Chapters:",
+    chapters.length,
+    "| latest:",
+    chapters[0]?.id,
+    "| dated:",
+    dated.length,
+    "| latest date:",
+    chapters[0]?.date?.toISOString()
+  );
   if (chapters.length === 0) throw new Error("Expected MKissa chapters");
+  if (dated.length === 0) throw new Error("Expected MKissa chapter dates");
 
   console.log("\n4. Testing getChapterPages...");
   const pages = await mkissa.getChapterPages(MANGA_ID, chapters[0].id);

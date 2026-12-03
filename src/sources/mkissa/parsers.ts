@@ -81,7 +81,7 @@ function rating(manga: { isAdult?: boolean | null }): ContentRating {
   return manga.isAdult ? ContentRating.MATURE : ContentRating.SUGGESTIVE;
 }
 
-function dateFrom(part?: DatePart | null): Date | undefined {
+export function dateFrom(part?: DatePart | null): Date | undefined {
   if (!part || !part.year) return undefined;
   const date = new Date(
     part.year,

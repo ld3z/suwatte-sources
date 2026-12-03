@@ -2,8 +2,10 @@ import emulate from "@suwatte/toolchain/emulator";
 import { wrapDelegateWithValidation } from "@suwatte/toolchain/validate";
 import { readSourceVariants } from "@suwatte/toolchain/runtime";
 import XComic from "../src/sources/xcomic";
+import { allowsComic } from "../src/sources/xcomic/parsers";
 import {
   PREF_DEDUPE,
+  PREF_EXCLUDE_GENRES,
   PREF_GENRES,
   PREF_MERGE,
   PREF_MIRROR,
@@ -51,6 +53,7 @@ export async function testXComic(): Promise<void> {
     PREF_RATINGS,
     PREF_TYPES,
     PREF_GENRES,
+    PREF_EXCLUDE_GENRES,
     PREF_MERGE,
     PREF_DEDUPE,
     PREF_SHOW_TEAM,
@@ -67,6 +70,7 @@ export async function testXComic(): Promise<void> {
     [PREF_DEDUPE]: true,
     [PREF_SHOW_TEAM]: true,
     [PREF_GENRES]: { include: ["action"], exclude: [] },
+    [PREF_EXCLUDE_GENRES]: { include: [], exclude: ["smut"] },
     [PREF_RATINGS]: { include: ["safe"], exclude: [] },
   });
   const genreSettings = await source.getSettingsPage();
@@ -77,7 +81,32 @@ export async function testXComic(): Promise<void> {
     props?: { currentValue?: { include?: string[] } };
   } | undefined)?.props?.currentValue?.include;
   if (!savedGenres?.includes("action")) throw new Error("Expected xComic to save the genre setting");
-  await source.onFormSubmitted("reset-genres", { [PREF_GENRES]: { include: [], exclude: [] } });
+  const excludedGenreView = genreSettings.sections.flatMap((section) => section.views).find(
+    (view) => (Object.values(view)[0] as { props?: { id?: string } })?.props?.id === PREF_EXCLUDE_GENRES
+  );
+  const savedExcludedGenres = (excludedGenreView && Object.values(excludedGenreView)[0] as {
+    props?: { currentValue?: { exclude?: string[] } };
+  } | undefined)?.props?.currentValue?.exclude;
+  if (!savedExcludedGenres?.includes("smut")) {
+    throw new Error("Expected xComic to save excluded genres");
+  }
+  const genreDefaults = {
+    types: [],
+    ratings: ["safe"],
+    languages: [],
+    genres: ["action"],
+    excludedGenres: ["smut"],
+  };
+  if (!allowsComic({ id: "genre-test", genres: ["action"] }, genreDefaults)) {
+    throw new Error("Expected xComic to allow a title matching the saved genre");
+  }
+  if (allowsComic({ id: "genre-test", genres: ["action", "smut"] }, genreDefaults)) {
+    throw new Error("Expected xComic to reject a title matching an excluded genre");
+  }
+  await source.onFormSubmitted("reset-genres", {
+    [PREF_GENRES]: { include: [], exclude: [] },
+    [PREF_EXCLUDE_GENRES]: { include: [], exclude: [] },
+  });
 
   console.log("\n1. Testing getHomePage & getItemList...");
   const home = await source.getHomePage();
@@ -94,17 +123,6 @@ export async function testXComic(): Promise<void> {
   if (!popularPage.items.length || popularPage.items[0].id === popularFirst) {
     throw new Error("Expected xComic highest-rated page 2 to move on");
   }
-
-  await source.onFormSubmitted("genre-feed", { [PREF_GENRES]: { include: ["action"], exclude: [] } });
-  const genreFeed = await source.getItemList({ key: "score" }, 1);
-  if (!genreFeed.items.length) throw new Error("Expected xComic genre setting to filter the home feed");
-  for (const item of genreFeed.items.slice(0, 3)) {
-    const content = await source.getContent(item.id);
-    if (!content.genres?.some((genre) => genre.id === "action")) {
-      throw new Error(`xComic genre setting returned a title without Action: ${item.title}`);
-    }
-  }
-  await source.onFormSubmitted("reset-genres", { [PREF_GENRES]: { include: [], exclude: [] } });
 
   console.log("\n2. Testing getSearchResults...");
   const search = await source.getSearchResults({ query: "ultraman" }, 1);

@@ -25,6 +25,7 @@ export const PREF_MIRROR = "xcomic.mirror";
 export const PREF_RATINGS = "xcomic.ratings";
 export const PREF_TYPES = "xcomic.types";
 export const PREF_GENRES = "xcomic.genres";
+export const PREF_EXCLUDE_GENRES = "xcomic.exclude-genres";
 /** Legacy key retained so older clients can still import it; it no longer limits results. */
 export const PREF_LANGUAGES = "xcomic.languages";
 export const PREF_MERGE = "xcomic.merge";

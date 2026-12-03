@@ -246,7 +246,10 @@ export default class XComic implements Delegate {
           ...(included(genres).length ? included(genres) : defaults.incGenres),
           ...included(formats),
         ],
-        excGenres: [...excluded(genres), ...excluded(formats)],
+        excGenres: [
+          ...(excluded(genres).length ? excluded(genres) : defaults.excGenres),
+          ...excluded(formats),
+        ],
         incGenresMode:
           filters.genre_mode === "or"
             ? "or"
@@ -363,13 +366,15 @@ export default class XComic implements Delegate {
     prefs: Preferences;
     ratings: string[];
     languages: string[];
-  }): Pick<BrowseSelect, "incTypes" | "incContentRatings" | "incTLangs" | "incGenres" | "incGenresMode"> {
+  }): Pick<BrowseSelect, "incTypes" | "incContentRatings" | "incTLangs" | "incGenres" | "excGenres" | "incGenresMode" | "excGenresMode"> {
     return {
       incTypes: session.prefs.types,
       incContentRatings: session.ratings,
       incTLangs: session.languages,
       incGenres: session.prefs.genres,
+      excGenres: session.prefs.excludedGenres,
       incGenresMode: "or",
+      excGenresMode: "or",
     };
   }
 
@@ -510,6 +515,7 @@ export default class XComic implements Delegate {
       ratings: session.ratings,
       languages: session.languages,
       genres: session.prefs.genres,
+      excludedGenres: session.prefs.excludedGenres,
     };
     return (comic) => allowsComic(comic, filters);
   }

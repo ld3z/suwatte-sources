@@ -7,6 +7,7 @@ import {
   GENRE_OPTIONS,
   MIRRORS,
   PREF_DEDUPE,
+  PREF_EXCLUDE_GENRES,
   PREF_MERGE,
   PREF_MIRROR,
   PREF_GENRES,
@@ -16,24 +17,26 @@ import {
   TYPE_OPTIONS,
   resolveMirror,
 } from "./constants";
-import { included } from "./search";
+import { excluded, included } from "./search";
 
 export interface Preferences {
   mirror: string;
   ratings: string[];
   types: string[];
   genres: string[];
+  excludedGenres: string[];
   mergeEditions: boolean;
   deduplicateChapters: boolean;
   showTeam: boolean;
 }
 
 export async function loadPreferences(): Promise<Preferences> {
-  const [mirror, ratings, types, genres, merge, dedupe, showTeam] = await Promise.all([
+  const [mirror, ratings, types, genres, excludedGenres, merge, dedupe, showTeam] = await Promise.all([
     ObjectStore.string(PREF_MIRROR),
     ObjectStore.stringArray(PREF_RATINGS),
     ObjectStore.stringArray(PREF_TYPES),
     ObjectStore.stringArray(PREF_GENRES),
+    ObjectStore.stringArray(PREF_EXCLUDE_GENRES),
     ObjectStore.boolean(PREF_MERGE),
     ObjectStore.boolean(PREF_DEDUPE),
     ObjectStore.boolean(PREF_SHOW_TEAM),
@@ -44,6 +47,7 @@ export async function loadPreferences(): Promise<Preferences> {
     ratings: ratings?.length ? ratings : DEFAULT_RATINGS,
     types: types?.length ? types : DEFAULT_TYPES,
     genres: genres ?? [],
+    excludedGenres: excludedGenres ?? [],
     mergeEditions: merge ?? true,
     deduplicateChapters: dedupe ?? true,
     showTeam: showTeam ?? true,
@@ -95,6 +99,14 @@ export function buildSettingsForm(prefs: Preferences): UIForm {
             defaultValue: { include: [], exclude: [] },
             currentValue: { include: prefs.genres, exclude: [] },
           }),
+          UISelect({
+            id: PREF_EXCLUDE_GENRES,
+            title: "Exclude Genres",
+            options: GENRE_OPTIONS,
+            exclude: true,
+            defaultValue: { include: [], exclude: [] },
+            currentValue: { include: [], exclude: prefs.excludedGenres },
+          }),
         ],
       },
       {
@@ -130,11 +142,13 @@ export async function savePreferences(data: Record<string, unknown>): Promise<vo
   const ratings = included(data[PREF_RATINGS]);
   const types = included(data[PREF_TYPES]);
   const genres = included(data[PREF_GENRES]);
+  const excludedGenres = excluded(data[PREF_EXCLUDE_GENRES]);
   const updates: [string, unknown][] = [
     [PREF_MIRROR, typeof data[PREF_MIRROR] === "string" ? data[PREF_MIRROR] : undefined],
     [PREF_RATINGS, ratings.length ? ratings : undefined],
     [PREF_TYPES, types.length ? types : undefined],
     [PREF_GENRES, PREF_GENRES in data ? genres : undefined],
+    [PREF_EXCLUDE_GENRES, PREF_EXCLUDE_GENRES in data ? excludedGenres : undefined],
     [PREF_MERGE, typeof data[PREF_MERGE] === "boolean" ? data[PREF_MERGE] : undefined],
     [PREF_DEDUPE, typeof data[PREF_DEDUPE] === "boolean" ? data[PREF_DEDUPE] : undefined],
     [PREF_SHOW_TEAM, typeof data[PREF_SHOW_TEAM] === "boolean" ? data[PREF_SHOW_TEAM] : undefined],

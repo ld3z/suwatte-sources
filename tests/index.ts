@@ -21,6 +21,7 @@ import { testNhentai } from "./nhentai";
 import { testEHentai } from "./ehentai";
 import { testIMHentai } from "./imhentai";
 import { testHentaiFox } from "./hentaifox";
+import { testHentaiHere } from "./hentaihere";
 import { testMangaHub } from "./mangahub";
 import { testMkissa } from "./mkissa";
 import { testXComic } from "./xcomic";
@@ -47,6 +48,7 @@ async function main(): Promise<void> {
     await testEHentai();
     await testIMHentai();
     await testHentaiFox();
+    await testHentaiHere();
     await testMangaHub();
     await testMkissa();
     await testXComic();

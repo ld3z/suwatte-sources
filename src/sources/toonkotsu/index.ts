@@ -20,68 +20,83 @@ import {
 
 import {
   BASE_URL,
-  CatalogueParams,
-  FeedDefinition,
   FEEDS,
-  PAGE_SIZE,
-  SORT_OPTIONS,
+  FeedDefinition,
 } from "./constants";
-import { decodeBase64Url, decryptPage } from "./crypto";
+import { flattenSvgPage, nextPageUrl, redirectCookies } from "./image";
 import { info } from "./info";
 import {
-  PAGE_KEY,
-  PAGE_NONCE,
-  parseChapterPages,
+  allTagOptions,
   parseDeepLinkId,
-  parseRatingId,
-  parseTagGroups,
+  parseDescription,
+  toChapterPages,
   toChapters,
   toContent,
   toItems,
   toLatestItems,
+  toTagGroups,
 } from "./parsers";
 import {
   buildBrowseParams,
   buildSearchFilters,
   catalogueParams,
   hasNextPage,
-  searchRatings,
+  sortOptions,
   toQueryParams,
 } from "./search";
 import {
   buildSettingsForm,
   loadPreferences,
-  Preferences,
   savePreferences,
-  VERIFY_BUTTON_TITLE,
 } from "./settings";
 import {
-  FacetsResponse,
-  LatestResponse,
-  ReaderLimit,
-  Series,
-  SeriesListResponse,
-  SeriesResponse,
+  ChaptersResponse,
+  FactsResponse,
+  PagedResponse,
+  Tag,
+  TagsResponse,
+  TitleItem,
 } from "./types";
 
-const API_PATH_REGEX = /\/(?:api|cdn\/v1)\//;
+const API_PATH_REGEX = /\/api\//;
 const IMAGE_REGEX = /\.(?:avif|gif|jpe?g|png|webp|bin)(?:[?#]|$)/i;
-/** Lets refused reader requests through so their status and body can be inspected. */
+/** Lets refused requests through so their status can be inspected. */
 const acceptAnyStatus = () => true;
-/** Content details and the chapter list are requested together; both read one series response. */
-const SERIES_CACHE_MS = 60_000;
-const SERIES_CACHE_SIZE = 8;
+/** Titles, chapters and tags are reused by the detail and page calls. */
+const CACHE_MS = 60_000;
+
+interface Cached<T> {
+  at: number;
+  promise: Promise<T>;
+}
 
 export default class Toonkotsu implements Delegate {
   static info: SourceInfo = info;
 
-  /** Suwatte loads page images through this client; the site's reader fetches a chapter's pages at once. */
+  /**
+   * Page images are plain files, but the first request for a page answers with
+   * a redirect to a signed CDN URL (a bot check). Retries re-request the page,
+   * which the origin then serves directly — the same recovery the site uses.
+   */
   client = new HttpClient({
     baseUrl: BASE_URL,
+    maxRedirects: 0,
+    retries: { count: 3, delay: 250 },
     rateLimit: {
       permits: 12,
       period: 1,
     },
+    cloudflareResolutionURL: `${BASE_URL}/`,
+  });
+
+  /**
+   * Origin retries are made on their own client: a nested call through the
+   * image client deadlocks its rate limiter.
+   */
+  private pageFetch = new HttpClient({
+    baseUrl: BASE_URL,
+    maxRedirects: 0,
+    rateLimit: { permits: 32, period: 1 },
     cloudflareResolutionURL: `${BASE_URL}/`,
   });
 
@@ -95,36 +110,68 @@ export default class Toonkotsu implements Delegate {
     cloudflareResolutionURL: `${BASE_URL}/`,
   });
 
-  private seriesCache = new Map<string, { at: number; promise: Promise<SeriesResponse> }>();
-  private facetsPromise?: Promise<FacetsResponse>;
-  /**
-   * The reader only answers requests carrying the site's guest session cookie,
-   * which is only handed out by `/api/auth/me`, the call the site's pages make
-   * on load.
-   */
-  private siteSession?: Promise<void>;
-  /** Titles already listed in Latest Updates, so a later page does not repeat them. */
-  private latestSeen = new Set<number>();
+  private titleCache = new Map<string, Cached<TitleItem | undefined>>();
+  private chapterCache = new Map<string, Cached<ChaptersResponse>>();
+  private tagsPromise?: Promise<Tag[]>;
 
   constructor() {
-    for (const client of [this.client, this.api]) this.setUpClient(client);
-    this.client.interceptors.response.use((response) => this.decryptPageResponse(response));
+    for (const client of [this.client, this.pageFetch, this.api]) this.setUpClient(client);
+    this.client.interceptors.response.use((response) => this.handlePageResponse(response));
+  }
+
+  /**
+   * A page's first request 302s to a signed CDN URL that the app can't always
+   * reach; retrying the origin (as the site's reader does) serves the image
+   * directly. Split pages arrive as an SVG wrapper, which is flattened here.
+   */
+  private async handlePageResponse(response: HttpResponse): Promise<HttpResponse> {
+    const url = response.request.url;
+    if (!/\/api\/page\//.test(url)) return response;
+
+    let current = response;
+    for (let attempt = 0; attempt < 5 && current.status >= 300 && current.status < 400; attempt++) {
+      const location = current.headers.get("location");
+      if (!location || location.startsWith(`${BASE_URL}/`)) break;
+      current = await this.pageFetch.get(nextPageUrl(current.request.url), {
+        maxRedirects: 0,
+        validateStatus: acceptAnyStatus,
+        cookies: redirectCookies(current.headers.get("set-cookie")),
+      });
+    }
+
+    if (current.ok && /image\/svg\+xml/i.test(current.headers.get("content-type") ?? "")) {
+      try {
+        const flat = await flattenSvgPage(await current.bytes());
+        if (flat) return current.rebuild({ body: flat.body, headers: { "content-type": flat.mime } });
+      } catch {
+        // Leave the original body when the native image pipeline is unavailable.
+      }
+    }
+    return current;
   }
 
   private setUpClient(client: Client) {
     client.interceptors.request.use((request) => {
       const isApi = API_PATH_REGEX.test(request.url);
-      const isImage = !!request.context?.[PAGE_KEY] || IMAGE_REGEX.test(request.url);
+      const isPage = /\/api\/page\//.test(request.url);
+      const isImage = isPage || !!request.context?.image || IMAGE_REGEX.test(request.url);
       request.headers.set(
         "Accept",
-        isApi
-          ? "application/json"
+        isApi && !isImage
+          ? "application/json, text/plain, */*"
           : isImage
-            ? "image/avif,image/webp,image/png,image/jpeg,image/*,*/*;q=0.8"
+            ? "image/avif,image/webp,image/apng,image/png,image/jpeg,image/*,*/*;q=0.8"
             : "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
       );
-      if (isApi) request.headers.set("Origin", BASE_URL);
       request.headers.set("Referer", `${BASE_URL}/`);
+      // The site challenges non-browser clients; keep the headers close to its own fetch calls.
+      if (!request.headers.has("User-Agent")) {
+        request.headers.set(
+          "User-Agent",
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+        );
+      }
+      request.headers.set("Accept-Language", "en-US,en;q=0.9");
       return request;
     });
 
@@ -162,62 +209,48 @@ export default class Toonkotsu implements Delegate {
   async getItemList(request: ItemListRequest, page: number): Promise<PagedItemList> {
     const prefs = await loadPreferences();
     const feed = FEEDS.find((f) => f.id === request.key) ?? FEEDS[0];
-    const ratings = prefs.contentRatings;
-    const allowed = (series: Series) => ratings.includes(parseRatingId(series));
-    const params = catalogueParams(prefs, ratings);
+    const params = catalogueParams(prefs, prefs.contentRatings);
 
     if (feed.source.kind === "latest") {
-      if (page === 1) this.latestSeen.clear();
-      const data = await this.getJson<LatestResponse>("/cdn/v1/latest", {
+      const data = await this.getJson<PagedResponse>("/api/browse", {
         ...params,
+        sort: "updated",
         page,
-        limit: PAGE_SIZE,
       });
-      // The feed lists every new chapter, but the site shows each title once, at its newest.
-      const items = data.items.filter(({ series }) => {
-        if (this.latestSeen.has(series.id)) return false;
-        this.latestSeen.add(series.id);
-        return allowed(series);
-      });
-      return { items: toLatestItems(items), isLastPage: !data.hasNextPage };
+      const facts = await this.getFacts(data.items.map((item) => item.id));
+      return {
+        items: toLatestItems(data, facts),
+        isLastPage: !hasNextPage(data, page),
+      };
     }
 
     const data = await this.loadFeed(feed, params, page);
+    // `/api/top` numbers its two pages from zero; Suwatte's `page` starts at one.
+    const lastPage =
+      feed.source.kind === "top" ? page >= (data.pages ?? 1) : !hasNextPage(data, page);
     return {
-      items: toItems(data.items.filter(allowed)),
-      isLastPage: !hasNextPage(data, page),
+      items: toItems(data.items),
+      isLastPage: lastPage,
     };
   }
 
   private loadFeed(
     feed: FeedDefinition,
-    params: CatalogueParams,
+    params: ReturnType<typeof catalogueParams>,
     page: number
-  ): Promise<SeriesListResponse> {
+  ): Promise<PagedResponse> {
     switch (feed.source.kind) {
-      case "reading":
-        return this.getJson("/api/v1/rankings", {
-          limit: PAGE_SIZE,
-          ...params,
-          metric: feed.source.metric,
-          sort: "latest",
-          order: "desc",
-          page,
+      case "home":
+        return this.getJson<PagedResponse>("/api/home/popular", {
+          period: feed.source.period,
         });
-      case "discovery":
-        // Discovery rankings are posted as the browse parameters.
-        return this.postJson("/api/v1/rankings", {
-          params: {
-            limit: PAGE_SIZE,
-            ...params,
-            page,
-            discovery: feed.source.metric,
-            metric: feed.source.metric,
-          },
+      case "top":
+        return this.getJson<PagedResponse>("/api/top", {
+          kind: feed.source.metric,
+          page: page - 1,
         });
       case "browse":
-        return this.getJson("/cdn/v1/browse", {
-          limit: PAGE_SIZE,
+        return this.getJson<PagedResponse>("/api/browse", {
           ...params,
           ...feed.source.params,
           page,
@@ -230,12 +263,13 @@ export default class Toonkotsu implements Delegate {
   // =============================== Search ===============================
 
   async getSortOptions(): Promise<SortOptions> {
-    return { options: SORT_OPTIONS };
+    return sortOptions();
   }
 
   async getSearchFilters(): Promise<SearchFilter[]> {
     const prefs = await loadPreferences();
-    return buildSearchFilters(await this.getTagGroups(prefs.contentRatings));
+    const tags = await this.getTags().catch((): Tag[] => []);
+    return buildSearchFilters(toTagGroups(tags, prefs.contentRatings), allTagOptions(tags));
   }
 
   async getSearchResults(request: SearchRequest, page: number): Promise<PagedItemList> {
@@ -262,15 +296,14 @@ export default class Toonkotsu implements Delegate {
     }
 
     const prefs = await loadPreferences();
-    const ratings = searchRatings(request, prefs);
-    const tagGroups = await this.getTagGroups(ratings);
-    const data = await this.getJson<SeriesListResponse>(
-      "/cdn/v1/browse",
-      buildBrowseParams(request, page, prefs, tagGroups)
+    const tags = await this.getTags().catch((): Tag[] => []);
+    const data = await this.getJson<PagedResponse>(
+      "/api/browse",
+      buildBrowseParams(request, page, prefs, toTagGroups(tags, prefs.contentRatings))
     );
     return {
-      items: toItems(data.items.filter((series) => ratings.includes(parseRatingId(series)))),
-      total: data.total,
+      items: toItems(data.items),
+      total: data.total ?? undefined,
       isLastPage: !hasNextPage(data, page),
     };
   }
@@ -278,34 +311,35 @@ export default class Toonkotsu implements Delegate {
   // =========================== Content Details ============================
 
   async getContent(contentId: string): Promise<Content> {
-    const [series, facets] = await Promise.all([
-      this.getSeries(contentId),
-      this.getFacets().catch((): FacetsResponse => ({})),
+    const [item, tags, summary] = await Promise.all([
+      this.getTitle(contentId),
+      this.getTags().catch((): Tag[] => []),
+      this.getDescription(contentId),
     ]);
-    return toContent(series, contentId, facets);
+    if (!item) throw new Error(`Toonkotsu has no title with id ${contentId}.`);
+    return toContent(item, tags, summary);
   }
 
   // =============================== Chapters ===============================
 
   async getChapters(contentId: string): Promise<Chapter[]> {
-    return toChapters(await this.getSeries(contentId));
+    return toChapters(await this.getChapterList(contentId));
   }
 
   /**
-   * The reader serves the chapter with each page's raw AES key and nonce, and
-   * answers guest sessions directly; a reading limit is resolved on the site.
+   * The reader serves each page as a plain image at a numbered path. The
+   * chapter list is the only source for the page count, so it is read (and
+   * cached) here as well.
    */
-  async getChapterPages(_contentId: string, chapterId: string): Promise<ChapterPage[]> {
-    const path = `/api/manga/chapter/${chapterId}`;
-    await this.ensureSiteSession();
-    const result = await this.api.get(path, {
-      validateStatus: acceptAnyStatus,
-    });
-    if (result.ok) {
-      return parseChapterPages(await result.json());
+  async getChapterPages(contentId: string, chapterId: string): Promise<ChapterPage[]> {
+    const chapters = (await this.getChapterList(contentId)).chapters;
+    const chapter = chapters.find((entry) => entry.id === chapterId);
+    if (!chapter) {
+      throw new Error(`Toonkotsu has no chapter ${chapterId} for ${contentId}.`);
     }
-    const limit = result.status === 429 ? await readLimit(result) : undefined;
-    throw readerError(result.status, limit, chapterId);
+    const pages = toChapterPages(chapterId, chapter.pages ?? 0);
+    if (!pages.length) throw new Error(`Chapter ${chapterId} has no pages.`);
+    return pages;
   }
 
   // =============================== Settings ===============================
@@ -314,9 +348,9 @@ export default class Toonkotsu implements Delegate {
     const prefs = await loadPreferences();
     let tagOptions: { id: string; title: string }[] = [];
     try {
-      const groups = parseTagGroups(await this.getFacets(), ["pornographic"]);
-      tagOptions = groups
-        .flatMap(({ tags }) => tags)
+      const tags = await this.getTags();
+      tagOptions = toTagGroups(tags, ["pornographic"])
+        .flatMap(({ tags: groupTags }) => groupTags)
         .sort((a, b) => a.title.localeCompare(b.title));
     } catch {
       // The tag list is optional; the other settings still work without it.
@@ -330,141 +364,72 @@ export default class Toonkotsu implements Delegate {
 
   // =============================== Helpers ===============================
 
-  private async getJson<T>(path: string, params: CatalogueParams = {}): Promise<T> {
+  private async getJson<T>(path: string, params: Record<string, string | number | boolean | undefined> = {}): Promise<T> {
     const response = await this.api.get(path, { params: toQueryParams(params) });
     return response.json<T>();
   }
 
-  private async postJson<T>(path: string, body: Record<string, unknown>): Promise<T> {
-    const response = await this.api.post(path, body);
-    return response.json<T>();
-  }
-
-  private getSeries(contentId: string): Promise<SeriesResponse> {
-    const now = Date.now();
-    const cached = this.seriesCache.get(contentId);
-    if (cached && now - cached.at < SERIES_CACHE_MS) return cached.promise;
-
-    const promise = this.getJson<SeriesResponse>(
-      `/cdn/v1/series/${encodeURIComponent(contentId)}`
-    ).catch((error: unknown) => {
-      if (this.seriesCache.get(contentId)?.promise === promise) this.seriesCache.delete(contentId);
-      throw error;
+  private getTitle(id: string): Promise<TitleItem | undefined> {
+    return this.cached(this.titleCache, `title:${id}`, async () => {
+      const data = await this.getJson<PagedResponse>("/api/titles", { ids: id });
+      return data.items?.[0];
     });
-    this.seriesCache.delete(contentId);
-    this.seriesCache.set(contentId, { at: now, promise });
-    while (this.seriesCache.size > SERIES_CACHE_SIZE) {
-      this.seriesCache.delete(this.seriesCache.keys().next().value as string);
-    }
-    return promise;
   }
 
-  private getFacets(): Promise<FacetsResponse> {
-    this.facetsPromise ??= this.getJson<FacetsResponse>("/cdn/v1/facets", { sfw: false }).catch(
-      (error: unknown) => {
-        this.facetsPromise = undefined;
-        throw error;
-      }
+  private getChapterList(id: string): Promise<ChaptersResponse> {
+    return this.cached(this.chapterCache, `chapters:${id}`, () =>
+      this.getJson<ChaptersResponse>(`/api/chapters/${encodeURIComponent(id)}`)
     );
-    return this.facetsPromise;
   }
 
-  private async getTagGroups(ratings: string[]) {
-    try {
-      return parseTagGroups(await this.getFacets(), ratings);
-    } catch (error) {
-      if (error instanceof CloudflareError) throw error;
-      return [];
-    }
-  }
-
-  private ensureSiteSession(): Promise<void> {
-    this.siteSession ??= this.api
-      .get("/api/auth/me", { validateStatus: acceptAnyStatus })
-      .then(() => undefined)
+  private getTags(): Promise<Tag[]> {
+    this.tagsPromise ??= this.getJson<TagsResponse>("/api/tags")
+      .then((data) => data.tags ?? [])
       .catch((error: unknown) => {
-        this.siteSession = undefined;
+        this.tagsPromise = undefined;
         throw error;
       });
-    return this.siteSession;
+    return this.tagsPromise;
   }
 
-  /**
-   * Decrypts page images whose URL (or page context) carries a key and nonce.
-   * The key travels in both places: the page context is the clean channel, and
-   * the URL query is the fallback for Suwatte's validation, which strips the
-   * context from `ChapterPage` results. The app's runtime may hand that query
-   * back as request params rather than in the request URL.
-   */
-  private async decryptPageResponse(response: HttpResponse): Promise<HttpResponse> {
-    const key = readPageParam(response, "tkkey", PAGE_KEY);
-    const nonce = readPageParam(response, "tknonce", PAGE_NONCE);
-    if (key === undefined || nonce === undefined) return response;
-    if (!response.ok) {
-      throw new Error(`Could not load Toonkotsu page (status ${response.status}).`);
-    }
-    const body = await response.bytes();
-    if (!body.length) throw new Error("Toonkotsu returned an empty page image.");
-    let decrypted: Uint8Array;
+  /** Latest chapter labels shown under Latest Updates cards. */
+  private async getFacts(ids: string[]): Promise<Record<string, { label?: string | null }>> {
+    if (!ids.length) return {};
     try {
-      const nonceBytes = decodeBase64Url(nonce).subarray(0, 8);
-      decrypted = decryptPage(body, decodeBase64Url(key), nonceBytes);
-    } catch (error) {
-      const reason = error instanceof Error ? `: ${error.message}` : "";
-      throw new Error(`Could not decrypt Toonkotsu page${reason}`);
+      const data = await this.getJson<FactsResponse>("/api/facts", { ids: ids.join(",") });
+      const facts: Record<string, { label?: string | null }> = {};
+      for (const [id, fact] of Object.entries(data.facts ?? {})) {
+        facts[id] = { label: fact?.latest?.label ?? null };
+      }
+      return facts;
+    } catch {
+      return {};
     }
-    // The reader serves encrypted pages as application/octet-stream; label the
-    // body with the page's media type once it is readable again.
-    const mime = readPageParam(response, "tktype");
-    if (mime !== undefined) {
-      return response.rebuild({ body: decrypted, headers: { "content-type": mime } });
-    }
-    return response.replaceBody(decrypted);
   }
-}
 
-/** Reads a page-material query parameter, preferring a context value. */
-function readPageParam(
-  response: HttpResponse,
-  name: string,
-  contextKey?: string
-): string | undefined {
-  const { context, params, url } = response.request;
-  const fromContext = contextKey ? context?.[contextKey] : undefined;
-  if (typeof fromContext === "string") return fromContext;
-  const fromParams = params?.[name];
-  if (typeof fromParams === "string") return fromParams;
-  for (const candidate of [url, response.url]) {
-    const match = new RegExp(`[?&]${name}=([^&#]*)`).exec(candidate ?? "");
-    if (!match) continue;
+  /** The description is only in the server-rendered title page, not the API. */
+  private async getDescription(id: string): Promise<string | undefined> {
     try {
-      return decodeURIComponent(match[1]);
+      const response = await this.client.get(`/manga/${encodeURIComponent(id)}`, {
+        validateStatus: acceptAnyStatus,
+      });
+      if (!response.ok) return undefined;
+      return parseDescription(await response.text());
     } catch {
       return undefined;
     }
   }
-  return undefined;
-}
 
-async function readLimit(response: HttpResponse): Promise<ReaderLimit | undefined> {
-  try {
-    return await response.json<ReaderLimit>();
-  } catch {
-    return undefined;
+  private cached<T>(cache: Map<string, Cached<T>>, key: string, load: () => Promise<T>): Promise<T> {
+    const now = Date.now();
+    const entry = cache.get(key);
+    if (entry && now - entry.at < CACHE_MS) return entry.promise;
+    const promise = load().catch((error: unknown) => {
+      if (cache.get(key)?.promise === promise) cache.delete(key);
+      throw error;
+    });
+    cache.set(key, { at: now, promise });
+    if (cache.size > 16) cache.delete(cache.keys().next().value as string);
+    return promise;
   }
-}
-
-/**
- * Any reading limit is resolved on the site, which shows the human check in its
- * own reader. Suwatte's reader can't open a web view, so the message points to
- * the settings button that does.
- */
-function readerError(status: number, limit: ReaderLimit | undefined, chapterId: string): Error {
-  if (limit?.code === "manga-limit") {
-    return new Error(
-      `Toonkotsu wants you to confirm you're human. In Suwatte, open Toonkotsu's settings, tap "${VERIFY_BUTTON_TITLE}", open any chapter on the site and pass the check, then reopen this chapter.`
-    );
-  }
-  const detail = limit?.error ? `: ${limit.error}` : "";
-  return new Error(`Could not load chapter ${chapterId} (status ${status}${detail}).`);
 }

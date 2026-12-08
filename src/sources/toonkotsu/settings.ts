@@ -74,7 +74,7 @@ export function buildSettingsForm(prefs: Preferences, tagOptions: LabeledOption[
       UISelect({
         id: PREF_TYPES,
         title: "Types",
-        options: TYPE_OPTIONS.map(({ id, title }) => ({ id, title })),
+        options: TYPE_OPTIONS,
         exclude: false,
         defaultValue: { include: TYPE_OPTIONS.map(({ id }) => id), exclude: [] },
         currentValue: { include: prefs.types, exclude: [] },
@@ -99,7 +99,7 @@ export function buildSettingsForm(prefs: Preferences, tagOptions: LabeledOption[
       {
         header: "Reading",
         footer:
-          "If chapters say Toonkotsu wants you to confirm you're human, open the site here, open any chapter, pass the check, then go back and reopen the chapter.",
+          "If Toonkotsu shows a verification challenge, open the site here, pass the check, then retry in Suwatte.",
         views: [
           UIWebViewButton({
             title: VERIFY_BUTTON_TITLE,

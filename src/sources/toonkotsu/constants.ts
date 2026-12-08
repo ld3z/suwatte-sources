@@ -1,7 +1,9 @@
 import { LabeledOption } from "@suwatte/toolchain";
 
 export const BASE_URL = "https://toonkotsu.com";
-export const PAGE_SIZE = 42;
+/** `/api/browse` returns 36 titles per page; `/api/top` returns 50. */
+export const PAGE_SIZE = 36;
+export const TOP_PAGE_SIZE = 50;
 
 export const PREF_CONTENT_RATINGS = "pref_content_ratings";
 export const PREF_TYPES = "pref_types";
@@ -11,8 +13,8 @@ export const PREF_HIDDEN_FEEDS = "pref_hidden_feeds";
 export type CatalogueParams = Record<string, string | number | boolean | undefined>;
 
 export type FeedSource =
-  | { kind: "reading"; metric: "views" | "trending" }
-  | { kind: "discovery"; metric: string }
+  | { kind: "home"; period: "day" | "week" | "month" | "all" }
+  | { kind: "top"; metric: "follows" | "rating" | "updated" | "added" }
   | { kind: "latest" }
   | { kind: "browse"; params: CatalogueParams };
 
@@ -24,45 +26,32 @@ export interface FeedDefinition {
 
 /** Home page feeds, in display order. Unknown feed keys fall back to the first entry. */
 export const FEEDS: FeedDefinition[] = [
-  { id: "most-read", title: "Most Read", source: { kind: "reading", metric: "views" } },
-  { id: "trending", title: "Trending", source: { kind: "reading", metric: "trending" } },
-  {
-    id: "top-rated",
-    title: "Top Rated",
-    source: { kind: "browse", params: { sort: "score", order: "desc" } },
-  },
-  { id: "hidden-gems", title: "Hidden Gems", source: { kind: "discovery", metric: "gems" } },
+  { id: "most-read", title: "Most Read", source: { kind: "top", metric: "follows" } },
+  { id: "trending", title: "Popular This Week", source: { kind: "home", period: "week" } },
+  { id: "top-rated", title: "Top Rated", source: { kind: "top", metric: "rating" } },
   { id: "latest", title: "Latest Updates", source: { kind: "latest" } },
+  { id: "recently-added", title: "Recently Added", source: { kind: "browse", params: { sort: "added" } } },
   {
-    id: "recently-added",
-    title: "Recently Added",
-    source: { kind: "browse", params: { sort: "new", order: "desc" } },
+    id: "hidden-gems",
+    title: "Hidden Gems",
+    source: { kind: "browse", params: { sort: "follows", minRating: 8, reverse: true } },
   },
-  {
-    id: "this-season",
-    title: "This Season",
-    source: { kind: "browse", params: { discovery: "seasonal" } },
-  },
-  {
-    id: "completed",
-    title: "Completed",
-    source: { kind: "browse", params: { discovery: "completed" } },
-  },
+  { id: "completed", title: "Completed", source: { kind: "browse", params: { status: "completed", sort: "follows" } } },
+  { id: "popular-month", title: "Popular This Month", source: { kind: "home", period: "month" } },
+  { id: "popular-all", title: "Most Popular of All Time", source: { kind: "home", period: "all" } },
 ];
 
 export const FEED_OPTIONS: LabeledOption[] = FEEDS.map(({ id, title }) => ({ id, title }));
 
 export const SORT_RELEVANCE = "relevance";
-export const SORT_LATEST = "latest";
 
-/** The site's browse sorts. Each is sent as `sort` with the chosen `order`. */
+/** The site's browse sorts, sent as `sort` with an optional `dir=asc`. */
 export const SORT_OPTIONS: LabeledOption[] = [
   { id: SORT_RELEVANCE, title: "Best Match" },
-  { id: SORT_LATEST, title: "Latest Upload" },
-  { id: "new", title: "Date Added" },
-  { id: "score", title: "Rating" },
-  { id: "popular", title: "Popularity" },
-  { id: "chapters", title: "Chapter Count" },
+  { id: "follows", title: "Most Read" },
+  { id: "rating", title: "Top Rated" },
+  { id: "updated", title: "Latest Upload" },
+  { id: "added", title: "Date Added" },
   { id: "year", title: "Release Year" },
   { id: "title", title: "Title" },
 ];
@@ -76,25 +65,31 @@ export const CONTENT_RATING_OPTIONS: LabeledOption[] = [
 
 export const DEFAULT_CONTENT_RATINGS = ["safe", "suggestive", "erotica"];
 
-/** The catalogue files a series by its original language; these are the types that language makes. */
-export const TYPE_OPTIONS: (LabeledOption & { languages: string[] })[] = [
-  { id: "manga", title: "Manga", languages: ["ja", "ja-ro"] },
-  { id: "manhwa", title: "Manhwa", languages: ["ko", "ko-ro"] },
-  { id: "manhua", title: "Manhua", languages: ["zh", "zh-hk", "zh-ro"] },
-  { id: "oel", title: "OEL", languages: ["en"] },
-  { id: "other", title: "Other", languages: ["xx"] },
+/** The site files titles by their original language. */
+export const TYPE_OPTIONS: LabeledOption[] = [
+  { id: "ja", title: "Manga" },
+  { id: "ko", title: "Manhwa" },
+  { id: "zh", title: "Manhua" },
+  { id: "en", title: "Comics" },
 ];
 
-export const ORIGINAL_LANGUAGE_OPTIONS: LabeledOption[] = [
-  { id: "en", title: "English" },
-  { id: "ja", title: "Japanese" },
-  { id: "ja-ro", title: "Japanese (Romanized)" },
-  { id: "ko", title: "Korean" },
-  { id: "ko-ro", title: "Korean (Romanized)" },
-  { id: "zh", title: "Chinese (Simplified)" },
-  { id: "zh-hk", title: "Chinese (Traditional)" },
-  { id: "zh-ro", title: "Chinese (Romanized)" },
-  { id: "xx", title: "Other" },
+export const TAG_OPTIONS: (LabeledOption & { group: string })[] = [
+  { id: "genre", title: "Genres", group: "genre" },
+  { id: "theme", title: "Themes", group: "theme" },
+  { id: "format", title: "Format", group: "format" },
+  { id: "content", title: "Content", group: "content" },
+];
+
+export const MATCH_MODE_OPTIONS: LabeledOption[] = [
+  { id: "all", title: "All" },
+  { id: "any", title: "Any" },
+];
+
+export const STATUS_OPTIONS: LabeledOption[] = [
+  { id: "ongoing", title: "Ongoing" },
+  { id: "completed", title: "Completed" },
+  { id: "hiatus", title: "Hiatus" },
+  { id: "cancelled", title: "Cancelled" },
 ];
 
 export const DEMOGRAPHIC_OPTIONS: LabeledOption[] = [
@@ -105,41 +100,7 @@ export const DEMOGRAPHIC_OPTIONS: LabeledOption[] = [
   { id: "none", title: "None" },
 ];
 
-/** `id` is the filter option; `value` is what the site expects. */
-export const STATUS_OPTIONS: (LabeledOption & { value: string })[] = [
-  { id: "ongoing", title: "Ongoing", value: "Ongoing" },
-  { id: "completed", title: "Completed", value: "Complete" },
-  { id: "hiatus", title: "Hiatus", value: "Hiatus" },
-  { id: "cancelled", title: "Cancelled", value: "Canceled" },
-];
-
-export const MATCH_MODE_OPTIONS: LabeledOption[] = [
-  { id: "all", title: "All" },
-  { id: "any", title: "Any" },
-];
-
-/**
- * Tags the site keeps out of its genre list: demographics have their own
- * filter, and these are never offered for browsing.
- */
-export const UNLISTED_TAGS = new Set([
-  "Shounen",
-  "Shoujo",
-  "Seinen",
-  "Josei",
-  "Lolicon",
-  "Shotacon",
-  "Other",
-  "Doujinshi",
-]);
+/** Tags the site never offers as browse genres. */
+export const UNLISTED_TAGS = new Set(["Shounen", "Shoujo", "Seinen", "Josei"]);
 export const PORNOGRAPHIC_TAGS = new Set(["Hentai", "Adult", "Smut"]);
-export const DEMOGRAPHICS = new Set(["Shounen", "Shoujo", "Seinen", "Josei"]);
-
-/** The catalogue files each tag under a category; the main genres have none. */
-export const TAG_GROUPS: { id: string; title: string; prefix?: string }[] = [
-  { id: "genres", title: "Genres" },
-  { id: "themes", title: "Themes", prefix: "Theme" },
-  { id: "cast", title: "Cast", prefix: "Cast" },
-  { id: "setting", title: "Setting", prefix: "Setting" },
-  { id: "format", title: "Format", prefix: "Technical" },
-];
+export const EROTIC_TAGS = new Set(["Erotica", "Yaoi", "Boys Love", "Girls Love", "Yuri"]);

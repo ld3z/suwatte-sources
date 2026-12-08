@@ -1,92 +1,97 @@
 export type ContentRatingId = "safe" | "suggestive" | "erotica" | "pornographic";
 
-export interface LatestChapterRef {
-  id?: number;
+/** A chapter reference attached to a title in catalogue responses. */
+export interface LatestRef {
+  id?: string;
   label?: string | null;
-  n?: number | null;
-  at?: number | null;
+  date?: string | null;
 }
 
-export interface Series {
-  id: number;
-  hid?: string | null;
-  slug?: string | null;
+/**
+ * One catalogue title. Scores are out of 10; ids are the site's nine-character
+ * `w`-prefixed slugs (for example `wq9cz10r0`).
+ */
+export interface TitleItem {
+  id: string;
   title: string;
-  titles?: { english?: string | null; romaji?: string | null; native?: string | null } | null;
-  alt?: string[] | null;
-  description?: string | null;
-  year?: number | null;
-  type?: string | null;
-  tags?: string[] | null;
-  spoilerTags?: string[] | null;
-  status?: string | null;
+  altTitle?: string | null;
+  native?: string | null;
+  /** Cover file name, served by `/api/cover/{id}/{file}`. */
   cover?: string | null;
-  banner?: string | null;
-  hero?: string | null;
-  /** Out of 100. */
-  score?: number | null;
-  latest?: LatestChapterRef | null;
-  chapters?: number | null;
+  status?: string | null;
+  year?: number | null;
+  rating?: number | null;
+  follows?: number | null;
   authors?: string[] | null;
+  artists?: string[] | null;
+  originalLanguage?: string | null;
+  demographic?: string | null;
+  chapters?: number | null;
+  publisher?: string | null;
+  updatedAt?: string | null;
+  addedAt?: string | null;
+  tagNames?: string[] | null;
   adult?: boolean | null;
-  /** Chapter opens, on reading rankings. */
-  count?: number | null;
+  suggestive?: boolean | null;
+  editions?: Record<string, string> | null;
+  latest?: LatestRef | null;
 }
 
-export interface ChapterGroup {
-  slug?: string | null;
-  name?: string | null;
-}
-
-export interface ChapterRelease {
-  id: number;
-  label?: string | null;
-  at?: number | null;
-  src?: string | null;
-  group?: ChapterGroup | null;
-}
-
-export interface ChapterEntry extends ChapterRelease {
-  n?: number | null;
-  vol?: string | number | null;
-  alts?: ChapterRelease[] | null;
-}
-
-export interface SeriesListResponse {
-  items: Series[];
+export interface PagedResponse {
+  items: TitleItem[];
+  total?: number | null;
   page?: number;
-  limit?: number;
-  total?: number;
-  hasNextPage?: boolean;
+  /** Total number of pages; the site numbers pages from one. */
+  pages?: number;
 }
 
-export interface LatestResponse {
-  items: { chapter: ChapterEntry; series: Series }[];
-  page?: number;
-  hasNextPage?: boolean;
+export interface FactsResponse {
+  facts?: Record<
+    string,
+    {
+      latest?: LatestRef;
+      rating?: number | null;
+    }
+  >;
 }
 
-export interface SeriesResponse {
-  series: Series;
+/** A release in `/api/chapters/{mangaId}`. */
+export interface ChapterEntry {
+  id: string;
+  /** Usually a decimal string such as `"231.1"`; oneshots can omit it. */
+  number?: string | number | null;
+  title?: string | null;
+  volume?: string | number | null;
+  pages?: number | null;
+  date?: string | null;
+  groups?: string[] | null;
+  /** Other uploads of the same chapter, one per group. */
+  also?: string[] | null;
+  external?: string | null;
+  added?: string | null;
+  feedDate?: string | null;
+}
+
+export interface ChaptersResponse {
   chapters: ChapterEntry[];
+  groups?: unknown[];
+  numbersReset?: boolean;
 }
 
-export interface Facet {
+export interface Tag {
+  id: string;
   name: string;
-  category?: string | null;
-  isAdult?: boolean | null;
+  group: string;
 }
 
-export interface FacetsResponse {
-  genres?: Facet[];
+export interface TagsResponse {
+  tags: Tag[];
 }
 
-/** The body of a refused reader request, e.g. a 429 reading limit. */
+/** A refused reader request, e.g. a reading limit. */
 export interface ReaderLimit {
   code?: string;
   error?: string;
   reason?: string;
-  resign?: boolean;
-  transient?: boolean;
   retryAfterSec?: number;
 }

@@ -13,54 +13,50 @@ import { load } from "cheerio";
 
 import {
   BASE_URL,
-  DEMOGRAPHICS,
+  EROTIC_TAGS,
   PORNOGRAPHIC_TAGS,
-  TAG_GROUPS,
+  TAG_OPTIONS,
   UNLISTED_TAGS,
 } from "./constants";
-import { decodeBase64Url } from "./crypto";
 import {
-  ChapterRelease,
+  ChapterEntry,
+  ChaptersResponse,
   ContentRatingId,
-  FacetsResponse,
-  LatestResponse,
-  Series,
-  SeriesResponse,
+  PagedResponse,
+  Tag,
+  TitleItem,
 } from "./types";
 
-/** Page context keys read by the image interceptor to decrypt a page. */
-export const PAGE_KEY = "tkKey";
-export const PAGE_NONCE = "tkNonce";
+const ID_REGEX = /^w[0-9a-z]{8}$/;
 
-const HID_REGEX = /^[a-z][0-9a-z]{4}$/;
-
-/** Extracts a title id from a pasted `toonkotsu.com/title/{hid}-{slug}` URL. */
+/** Extracts a title id from a pasted `toonkotsu.com/manga/{id}` URL. */
 export function parseDeepLinkId(value: string): string | null {
-  const hid = value.match(
-    /^(?:https?:\/\/)?toonkotsu\.com\/title\/([a-z][0-9a-z]{4})(?:[-/?#]|$)/i
+  const id = value.match(
+    /^(?:https?:\/\/)?(?:www\.)?toonkotsu\.com\/manga\/(w[0-9a-z]{8})(?:[-/?#]|$)/i
   )?.[1];
-  return hid && HID_REGEX.test(hid) ? hid : null;
+  return id && ID_REGEX.test(id) ? id : null;
 }
-
-const COVER_SIZE_REGEX = /\/(?:220|460|720)\.webp$/;
 
 const toAbsoluteUrl = (path: string): string =>
   path.startsWith("http") ? path : `${BASE_URL}${path.startsWith("/") ? "" : "/"}${path}`;
 
-const parseCoverUrl = (cover: string | null | undefined, size: 460 | 720 = 460): string =>
-  cover
-    ? toAbsoluteUrl(cover).replace(COVER_SIZE_REGEX, `/${size}.webp`)
-    : `${BASE_URL}/images/cover.webp`;
+/** Cover files live behind the site's resizing endpoint. */
+export function coverUrl(item: Pick<TitleItem, "id" | "cover">, size: 256 | 512 = 512): string {
+  if (!item.cover) return `${BASE_URL}/logo-base.png`;
+  return `${BASE_URL}/api/cover/${encodeURIComponent(item.id)}/${encodeURIComponent(
+    item.cover
+  )}?s=${size}`;
+}
 
 /**
- * The site's own rating ladder: a series flagged adult or tagged Hentai is
- * pornographic, Smut or Adult is erotica, Ecchi or Mature is suggestive.
+ * The site publishes a rating bucket per title but only exposes two flags on
+ * its catalogue items, so the tags disambiguate erotica from pornographic.
  */
-export function parseRatingId(series: Series): ContentRatingId {
-  const tags = series.tags ?? [];
-  if (series.adult || tags.includes("Hentai")) return "pornographic";
-  if (tags.some((tag) => tag === "Smut" || tag === "Adult")) return "erotica";
-  if (tags.some((tag) => tag === "Ecchi" || tag === "Mature")) return "suggestive";
+export function parseRatingId(item: Pick<TitleItem, "adult" | "suggestive" | "tagNames">): ContentRatingId {
+  const tags = new Set(item.tagNames ?? []);
+  if ([...PORNOGRAPHIC_TAGS].some((tag) => tags.has(tag))) return "pornographic";
+  if (item.adult || [...EROTIC_TAGS].some((tag) => tags.has(tag))) return "erotica";
+  if (item.suggestive || tags.has("Ecchi") || tags.has("Mature")) return "suggestive";
   return "safe";
 }
 
@@ -81,100 +77,99 @@ function cleanText(value: string | null | undefined): string {
   return decoded.replace(/\s+/g, " ").trim();
 }
 
-/** Scores are out of 100; Suwatte shows ratings out of 10. */
 const scoreOutOfTen = (score: number | null | undefined): number | undefined =>
-  score && score > 0 ? Number((score / 10).toFixed(1)) : undefined;
+  typeof score === "number" && score > 0 ? Number(score.toFixed(2)) : undefined;
 
-const formatChapterNumber = (value: number): string => String(Number(value.toFixed(2)));
+const formatNumber = (value: string | number | null | undefined): string | undefined => {
+  if (value === null || value === undefined || value === "") return undefined;
+  const number = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(number) ? String(Number(number.toFixed(2))) : undefined;
+};
 
-/** A oneshot is numbered 0 and labelled as such, so its label reads better than "Ch. 0". */
-function chapterSubtitle(series: Series): string | undefined {
-  const number = series.latest?.n;
-  const label = cleanText(series.latest?.label);
-  if (number === 0 && label && !/\d/.test(label)) return label;
-  if (typeof number === "number") return `Ch. ${formatChapterNumber(number)}`;
-  return series.chapters ? `${series.chapters} Chapters` : undefined;
+const webUrl = (id: string): string => `${BASE_URL}/manga/${id}`;
+
+/** Subtitle shown under a catalogue card before the latest chapter is loaded. */
+function itemSubtitle(item: TitleItem): string | undefined {
+  if (item.latest?.label) return `Ch. ${cleanText(item.latest.label).replace(/^ch\.\s*/i, "")}`;
+  if (item.chapters && item.chapters > 0) return `${item.chapters} Chapters`;
+  if (item.year) return String(item.year);
+  return undefined;
 }
-
-const webUrl = (series: Series, hid: string): string =>
-  `${BASE_URL}/title/${hid}${series.slug ? `-${series.slug}` : ""}`;
 
 // ================================ Items =================================
 
-/** Series without a usable title id can't be opened, so they are dropped. */
-export function toItems(items: Series[], subtitle = chapterSubtitle): Item[] {
-  return items.flatMap((series) => {
-    const hid = series.hid;
-    if (!hid || !HID_REGEX.test(hid)) return [];
-    const rating = scoreOutOfTen(series.score);
-    const views = series.count || undefined;
+/** Series without a usable id can't be opened, so they are dropped. */
+export function toItems(items: TitleItem[], subtitle = itemSubtitle): Item[] {
+  return items.flatMap((item) => {
+    const id = item.id;
+    if (!id || !ID_REGEX.test(id)) return [];
+    const rating = scoreOutOfTen(item.rating);
+    const views = item.follows || undefined;
     return [
       {
-        id: hid,
-        title: cleanText(series.title),
-        subtitle: subtitle(series),
-        coverImage: parseCoverUrl(series.cover),
-        webUrl: webUrl(series, hid),
-        rating: toContentRating(parseRatingId(series)),
+        id,
+        title: cleanText(item.title),
+        subtitle: subtitle(item),
+        coverImage: coverUrl(item, 256),
+        webUrl: webUrl(id),
+        rating: toContentRating(parseRatingId(item)),
         statistics: rating || views ? { rating, views } : undefined,
       },
     ];
   });
 }
 
-/** Latest Updates names the new chapter and its group under each title. */
-export function toLatestItems(items: LatestResponse["items"]): Item[] {
-  const subtitles = new Map(
-    items.map(({ chapter, series }) => {
-      const { group } = parseLabel(chapter, chapter.n);
-      const number =
-        typeof chapter.n === "number" ? `Ch. ${formatChapterNumber(chapter.n)}` : undefined;
-      return [series, [number, group].filter(Boolean).join(" • ") || undefined];
-    })
+/** Latest Updates names the new chapter under each title. */
+export function toLatestItems(
+  paged: PagedResponse,
+  facts: Record<string, { label?: string | null } | undefined>
+): Item[] {
+  const labels = new Map(
+    Object.entries(facts).map(([id, fact]) => [id, fact?.label ? cleanText(fact.label) : undefined])
   );
-  return toItems(
-    items.map(({ series }) => series),
-    (series) => subtitles.get(series)
-  );
+  return toItems(paged.items, (item) => {
+    const label = labels.get(item.id);
+    if (label) return label.replace(/^ch\.\s*/i, "Ch. ");
+    return itemSubtitle(item);
+  });
 }
 
 // ================================ Tags ==================================
 
-function tagGroupId(category: string | null | undefined): string {
-  if (!category) return "genres";
-  return TAG_GROUPS.find(({ prefix }) => prefix && category.startsWith(prefix))?.id ?? "themes";
+/** Groups tags from `/api/tags` into filter sections, minus explicit content. */
+export function toTagGroups(tags: Tag[], allowedRatings: string[]): TagSection[] {
+  const byGroup = new Map<string, Tag[]>();
+  for (const tag of tags) {
+    if (tag.group === "content" && !allowedRatings.includes("pornographic")) continue;
+    if (["Lolicon", "Shotacon"].includes(tag.name) && !allowedRatings.includes("pornographic")) continue;
+    const list = byGroup.get(tag.group) ?? [];
+    list.push(tag);
+    byGroup.set(tag.group, list);
+  }
+  return TAG_OPTIONS.flatMap(({ id, title, group }) => {
+    const list = byGroup.get(group);
+    if (!list?.length) return [];
+    return [
+      {
+        id,
+        title,
+        tags: list
+          .map((tag) => ({ id: tag.name, title: cleanText(tag.name) }))
+          .sort((a, b) => a.title.localeCompare(b.title)),
+      },
+    ];
+  });
 }
 
-/**
- * Hentai, Adult and Smut are offered once erotica is allowed, and tags the
- * catalogue flags adult only with pornographic titles, as the site does.
- * Tag ids are the names the browse filters expect.
- */
-export function parseTagGroups(facets: FacetsResponse, ratings: string[]): TagSection[] {
-  const groups = new Map<string, string[]>();
-  for (const facet of facets.genres ?? []) {
-    if (UNLISTED_TAGS.has(facet.name) || facet.category === "Demographic") continue;
-    if (facet.isAdult && !ratings.includes("pornographic")) continue;
-    if (
-      PORNOGRAPHIC_TAGS.has(facet.name) &&
-      !ratings.includes("erotica") &&
-      !ratings.includes("pornographic")
-    ) {
-      continue;
-    }
-    const id = tagGroupId(facet.category);
-    groups.set(id, [...(groups.get(id) ?? []), facet.name]);
-  }
-  return TAG_GROUPS.flatMap(({ id, title }) => {
-    const names = groups.get(id)?.sort((a, b) => a.localeCompare(b)) ?? [];
-    return names.length ? [{ id, title, tags: names.map((name) => ({ id: name, title: name })) }] : [];
-  });
+/** All tags, used by the excluded-tags filter. */
+export function allTagOptions(tags: Tag[]): TagSection[] {
+  return toTagGroups(tags, ["safe", "suggestive", "erotica", "pornographic"]);
 }
 
 // =============================== Content ================================
 
 function parseStatus(status?: string | null): ContentStatus {
-  switch (status?.toLowerCase().trim()) {
+  switch (cleanText(status).toLowerCase()) {
     case "ongoing":
       return ContentStatus.ONGOING;
     case "complete":
@@ -190,14 +185,13 @@ function parseStatus(status?: string | null): ContentStatus {
   }
 }
 
-function parseContentType(type?: string | null): ContentType {
-  switch (type?.toLowerCase().trim()) {
-    case "manhwa":
+function parseContentType(language?: string | null): ContentType {
+  switch (cleanText(language).toLowerCase()) {
+    case "ko":
       return ContentType.MANHWA;
-    case "manhua":
+    case "zh":
       return ContentType.MANHUA;
-    case "oel":
-    case "comic":
+    case "en":
       return ContentType.COMIC;
     default:
       return ContentType.MANGA;
@@ -205,127 +199,86 @@ function parseContentType(type?: string | null): ContentType {
 }
 
 export function toContent(
-  { series }: SeriesResponse,
-  contentId: string,
-  facets: FacetsResponse
+  item: TitleItem,
+  tags: Tag[],
+  summary?: string
 ): Content {
-  const title = cleanText(series.title);
-  const additionalTitles = [
-    ...new Set(
-      [series.titles?.english, series.titles?.romaji, series.titles?.native, ...(series.alt ?? [])]
-        .map(cleanText)
-        .filter((alt) => alt && alt !== title)
-    ),
-  ];
-  const spoilers = new Set(series.spoilerTags ?? []);
-  const categories = new Map((facets.genres ?? []).map((facet) => [facet.name, facet.category]));
-  const tags = (series.tags ?? []).filter((tag) => !UNLISTED_TAGS.has(tag) && !spoilers.has(tag));
-  const demographic = (series.tags ?? []).find((tag) => DEMOGRAPHICS.has(tag));
-  const groups: TagSection[] = TAG_GROUPS.flatMap(({ id, title }) => {
-    const groupTags = tags.filter((tag) => tagGroupId(categories.get(tag)) === id);
-    return groupTags.length
-      ? [{ id, title, tags: groupTags.map((tag) => ({ id: tag, title: tag })) }]
+  const title = cleanText(item.title);
+  const additionalTitles = [...new Set([item.altTitle, item.native].map(cleanText).filter((alt) => alt && alt !== title))];
+  const categories = new Map(tags.map((tag) => [tag.name, tag.group]));
+  const names = (item.tagNames ?? []).filter((tag) => !UNLISTED_TAGS.has(tag));
+  const sections = TAG_OPTIONS.flatMap(({ id, title, group }) => {
+    const list = names.filter((name) => categories.get(name) === group);
+    return list.length
+      ? [{ id, title, tags: list.map((name) => ({ id: name, title: cleanText(name) })) }]
       : [];
   });
-  if (demographic) {
-    groups.push({
-      id: "demographics",
-      title: "Demographic",
-      tags: [{ id: demographic.toLowerCase(), title: demographic }],
-    });
-  }
-  const genres = groups.find(({ id }) => id === "genres")?.tags;
-  const properties = groups.filter(({ id }) => id !== "genres");
-  // Most titles have no banner but carry the wide hero image the site shows in its place.
-  const banner = series.banner || series.hero;
-  const authors = [...new Set((series.authors ?? []).map(cleanText).filter(Boolean))];
-  const contentType = parseContentType(series.type);
-  const url = webUrl(series, contentId);
-  const rating = scoreOutOfTen(series.score);
+  const genres = sections.find(({ id }) => id === "genre")?.tags;
+  const properties = sections.filter(({ id }) => id !== "genre");
+  const authors = [...new Set([...(item.authors ?? []), ...(item.artists ?? [])].map(cleanText).filter(Boolean))];
+  const contentType = parseContentType(item.originalLanguage);
+  const score = scoreOutOfTen(item.rating);
+  const url = webUrl(item.id);
+  const details: Record<string, string> = {};
+  if (item.year) details.Year = String(item.year);
+  if (item.demographic) details.Demographic = cleanText(item.demographic);
+  if (item.publisher) details.Publisher = cleanText(item.publisher);
+  if (item.originalLanguage) details.Language = cleanText(item.originalLanguage);
 
   return {
     title,
-    coverImage: parseCoverUrl(series.cover, 720),
-    bannerImage: banner ? toAbsoluteUrl(banner) : undefined,
+    coverImage: coverUrl(item, 512),
     webUrl: url,
-    rating: toContentRating(parseRatingId(series)),
-    status: parseStatus(series.status),
+    rating: toContentRating(parseRatingId(item)),
+    status: parseStatus(item.status),
     contentType,
     readingMode:
       contentType === ContentType.MANHWA || contentType === ContentType.MANHUA
         ? ReadingMode.VERTICAL
         : ReadingMode.PAGED_MANGA,
-    summary: cleanText(series.description) || undefined,
+    summary: cleanText(summary) || undefined,
     additionalTitles: additionalTitles.length ? additionalTitles : undefined,
-    credits: authors.length ? authors.map((name) => ({ name, role: "Author" })) : undefined,
+    credits: authors.length ? authors.map((name) => ({ name, role: "Story & Art" })) : undefined,
     genres,
     properties: properties.length ? properties : undefined,
-    additionalDetails: series.year ? { Year: String(series.year) } : undefined,
-    statistics: rating ? { rating } : undefined,
+    additionalDetails: Object.keys(details).length ? details : undefined,
+    statistics: score ? { rating: score } : undefined,
     links: [{ title: "Website", url }],
   };
 }
 
+/** Reads the description from the server-rendered title page. */
+export function parseDescription(html: string): string | undefined {
+  const $ = load(html);
+  const text = $("p.whitespace-pre-line")
+    .map((_, element) => $(element).text())
+    .get()
+    .join("\n");
+  return cleanText(text) || undefined;
+}
+
 // =============================== Chapters ===============================
 
-/**
- * A label reads "Chapter 12: Title [Group]"; the bracketed group and the bare
- * number are not part of the title.
- */
-function parseLabel(release: ChapterRelease, number?: number | null) {
-  let label = cleanText(release.label);
-  const bracket = /\s*\[([^\]]+)\]\s*$/.exec(label);
-  const bracketGroup = bracket?.[1]?.trim();
-  if (bracket) label = label.slice(0, bracket.index).trim();
-  const numbered = /^(?:[A-Za-z]+\.?)?\s*#?\s*[\d.]+\s*(?:[:\-–—.|]\s*(.*))?$/.exec(label);
-  const title = (numbered ? numbered[1] : label)?.trim();
-  const group = cleanText(release.group?.name) || bracketGroup;
-  const bare = title?.replace(/^(?:chapter|ch\.?|episode|ep\.?)\s*#?\s*/i, "");
-  const isNumber = number != null && bare !== undefined && bare !== "" && Number(bare) === number;
-  return {
-    title: title && !isNumber && title.toLowerCase() !== group?.toLowerCase() ? title : undefined,
-    group,
-  };
-}
+const numberValue = (value: string | number | null | undefined): number =>
+  typeof value === "number" ? value : Number(value ?? "");
 
-function parseVolume(value: string | number | null | undefined): number | undefined {
-  const volume = typeof value === "number" ? value : parseFloat(value ?? "");
-  return Number.isFinite(volume) && volume > 0 ? volume : undefined;
-}
-
-/**
- * Chapters arrive newest first. Each lists its main release first and
- * alternate uploads in "alts"; every upload becomes its own chapter, credited
- * to its group. The catalogue is English only.
- */
-export function toChapters({ chapters }: SeriesResponse): Chapter[] {
-  // Alts can be the same group's release mirrored from other upstreams; keep the first per group.
-  const releases = chapters.flatMap((entry) => {
-    const groups = new Set<string>();
-    return [entry, ...(entry.alts ?? [])]
-      .map((release) => ({ entry, release, label: parseLabel(release, entry.n) }))
-      .filter(({ label }) => {
-        const group = (label.group ?? "").trim().toLowerCase();
-        if (groups.has(group)) return false;
-        groups.add(group);
-        return true;
-      });
-  });
-  return releases.map(({ entry, release, label }, index) => {
-    const { title, group } = label;
-    const at = release.at ?? entry.at;
-    const id = String(release.id);
+/** Each release in the chapter list becomes its own Suwatte chapter. */
+export function toChapters({ chapters }: ChaptersResponse): Chapter[] {
+  return chapters.map((entry: ChapterEntry, index) => {
+    const number = numberValue(entry.number);
+    const at = entry.date ?? entry.added ?? entry.feedDate;
+    const groups = (entry.groups ?? []).map((name) => cleanText(name)).filter(Boolean);
     return {
-      id,
+      id: entry.id,
       index,
-      number: typeof entry.n === "number" && entry.n >= 0 ? entry.n : -1,
-      volume: parseVolume(entry.vol),
+      number: Number.isFinite(number) && number >= 0 ? number : -1,
+      volume: numberValue(entry.volume) > 0 ? numberValue(entry.volume) : undefined,
       language: "en",
-      title,
+      title: cleanText(entry.title) || undefined,
       date: at ? new Date(at) : undefined,
-      webUrl: `${BASE_URL}/chapter/${id}`,
-      providers: group
-        ? [{ id: release.group?.slug || group, name: group, links: [] }]
+      webUrl: `${BASE_URL}/read/${encodeURIComponent(entry.id)}`,
+      providers: groups.length
+        ? groups.map((name) => ({ id: name.toLowerCase().replace(/[^a-z0-9]+/g, "-"), name, links: [] }))
         : undefined,
     };
   });
@@ -333,64 +286,14 @@ export function toChapters({ chapters }: SeriesResponse): Chapter[] {
 
 // ================================ Reader ================================
 
-interface ChapterPagesResponse {
-  wrap?: string | null;
-  chapter?: { pages?: unknown };
-}
-
-const MIME_REGEX = /^[a-z]+\/[a-z\d.+-]+$/i;
-
-interface ScenePage {
-  src?: unknown;
-  k?: unknown;
-  n?: unknown;
-  t?: unknown;
-}
-
 /**
- * Each page carries its raw AES key and nonce in the response. The key and
- * nonce travel in the page context for the image interceptor — and also in the
- * URL query, because Suwatte's validation strips the context and the
- * interceptor then falls back to the page URL.
+ * Pages are plain images served by `/api/page/{chapterId}/data/{index}`. The
+ * first request for a page redirects to a signed CDN URL (a bot check); the
+ * `r` query retries the same page through the origin, which is what the site's
+ * own reader does after the redirect fails.
  */
-export function parseChapterPages(response: unknown): ChapterPage[] {
-  const data = response as ChapterPagesResponse | null;
-  const pages = data?.chapter?.pages;
-  if (!Array.isArray(pages)) {
-    throw new Error("Toonkotsu returned invalid chapter page data. The source may need an update.");
-  }
-  if (data?.wrap) {
-    throw new Error("Unsupported Toonkotsu reader encryption version. Please update the source.");
-  }
-  if (!pages.length) throw new Error("This chapter has no pages.");
-
-  return pages.map((page: ScenePage, index) => {
-    const label = `Toonkotsu page ${index + 1}`;
-    const path = typeof page?.src === "string" ? page.src.trim() : "";
-    if (!path) throw new Error(`${label} has no valid image URL.`);
-    if (/\s/.test(path) || (/^[a-z][a-z\d+.-]*:/i.test(path) && !/^https?:\/\//i.test(path))) {
-      throw new Error(`${label} has an invalid image URL.`);
-    }
-    let url = path.startsWith("//") ? `https:${path}` : toAbsoluteUrl(path);
-
-    const { k: key, n: nonce } = page;
-    if (key == null && nonce == null) return { url };
-    if (typeof key !== "string" || typeof nonce !== "string") {
-      throw new Error(`${label} has incomplete encryption metadata.`);
-    }
-    try {
-      const keyBytes = decodeBase64Url(key);
-      if (![16, 24, 32].includes(keyBytes.length)) {
-        throw new Error(`Unsupported AES key length (${keyBytes.length} bytes).`);
-      }
-      if (decodeBase64Url(nonce).length < 8) throw new Error("The AES-CTR nonce is too short.");
-      const mime = typeof page.t === "string" && MIME_REGEX.test(page.t) ? page.t : undefined;
-      url += `?tkkey=${encodeURIComponent(key)}&tknonce=${encodeURIComponent(nonce)}`;
-      if (mime) url += `&tktype=${encodeURIComponent(mime)}`;
-      return { url, context: { [PAGE_KEY]: key, [PAGE_NONCE]: nonce } };
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : "Invalid encryption metadata.";
-      throw new Error(`${label}: ${reason} The source may need an update.`);
-    }
-  });
+export function toChapterPages(chapterId: string, count: number): ChapterPage[] {
+  if (!Number.isInteger(count) || count <= 0) return [];
+  const path = `${BASE_URL}/api/page/${encodeURIComponent(chapterId)}/data/`;
+  return Array.from({ length: count }, (_, index) => ({ url: `${path}${index}?r=1` }));
 }

@@ -3,6 +3,7 @@ import {
   SearchFilter,
   SearchRequest,
   SelectFilter,
+  SortOptions,
   TagSection,
   TextFilter,
 } from "@suwatte/toolchain";
@@ -12,15 +13,15 @@ import {
   CONTENT_RATING_OPTIONS,
   DEMOGRAPHIC_OPTIONS,
   MATCH_MODE_OPTIONS,
-  ORIGINAL_LANGUAGE_OPTIONS,
   PAGE_SIZE,
-  SORT_LATEST,
+  SORT_OPTIONS,
   SORT_RELEVANCE,
   STATUS_OPTIONS,
+  TAG_OPTIONS,
   TYPE_OPTIONS,
 } from "./constants";
 import { Preferences } from "./settings";
-import { SeriesListResponse } from "./types";
+import { PagedResponse } from "./types";
 
 /** Every catalogue request is narrowed by the preferred types and hidden tags. */
 export function catalogueParams(
@@ -28,17 +29,15 @@ export function catalogueParams(
   ratings: string[],
   extraExcluded: string[] = []
 ): CatalogueParams {
-  const languages =
+  const origins =
     prefs.types.length < TYPE_OPTIONS.length
-      ? TYPE_OPTIONS.filter(({ id }) => prefs.types.includes(id)).flatMap(
-          ({ languages }) => languages
-        )
+      ? prefs.types.filter((id) => TYPE_OPTIONS.some((option) => option.id === id))
       : [];
-  const exclude = [...new Set([...prefs.hiddenTags, ...extraExcluded])];
+  const without = [...new Set([...prefs.hiddenTags, ...extraExcluded])];
   return {
-    sfw: !ratings.includes("pornographic"),
-    originalLanguage: languages.join(",") || undefined,
-    exclude: exclude.join(",") || undefined,
+    rating: ratings.length < CONTENT_RATING_OPTIONS.length ? ratings.join(",") : undefined,
+    origin: origins.join(",") || undefined,
+    without: without.join(",") || undefined,
   };
 }
 
@@ -52,27 +51,30 @@ export function toQueryParams(params: CatalogueParams): Record<string, string | 
   return query;
 }
 
-export function hasNextPage(data: SeriesListResponse, page: number): boolean {
-  return (
-    data.hasNextPage ??
-    (typeof data.total === "number"
-      ? page * (data.limit ?? PAGE_SIZE) < data.total
-      : data.items.length >= PAGE_SIZE)
-  );
+export function hasNextPage(data: PagedResponse, page: number): boolean {
+  return typeof data.pages === "number" ? page < data.pages : (data.items?.length ?? 0) >= PAGE_SIZE;
 }
 
-export function buildSearchFilters(tagGroups: TagSection[]): SearchFilter[] {
+export function sortOptions(): SortOptions {
+  return { options: SORT_OPTIONS };
+}
+
+export function buildSearchFilters(
+  tags: TagSection[],
+  excludedTags: TagSection[]
+): SearchFilter[] {
   return [
-    ...tagGroups.map((group) =>
-      SearchFilter(group.id, group.title, SelectFilter(group.tags, true))
+    ...tags.map((group) => SearchFilter(group.id, group.title, SelectFilter(group.tags, true))),
+    SearchFilter("tag_mode", "Included Tags Must Match", PickerFilter(MATCH_MODE_OPTIONS)),
+    ...excludedTags.map((group) =>
+      SearchFilter(`without_${group.id}`, `Excluded ${group.title}`, SelectFilter(group.tags, true))
     ),
-    SearchFilter("genre_mode", "Included Tags Must Match", PickerFilter(MATCH_MODE_OPTIONS)),
-    SearchFilter("exclude_mode", "Excluded Tags Must Match", PickerFilter(MATCH_MODE_OPTIONS)),
-    SearchFilter("demographics", "Demographic", SelectFilter(DEMOGRAPHIC_OPTIONS)),
     SearchFilter("statuses", "Publication Status", SelectFilter(STATUS_OPTIONS)),
-    SearchFilter("languages", "Original Language", SelectFilter(ORIGINAL_LANGUAGE_OPTIONS)),
+    SearchFilter("demographics", "Demographic", SelectFilter(DEMOGRAPHIC_OPTIONS)),
+    SearchFilter("origins", "Original Language", SelectFilter(TYPE_OPTIONS)),
     SearchFilter("ratings", "Content Rating", SelectFilter(CONTENT_RATING_OPTIONS)),
-    SearchFilter("author", "Author", TextFilter()),
+    SearchFilter("author", "Author or Artist", TextFilter()),
+    SearchFilter("publisher", "Publisher", TextFilter()),
     SearchFilter("year_from", "Year From", TextFilter()),
     SearchFilter("year_to", "Year To", TextFilter()),
     SearchFilter("chapters_min", "Minimum Chapters", TextFilter()),
@@ -91,49 +93,55 @@ export function searchRatings(request: SearchRequest, prefs: Preferences): strin
   return chosen.length > 0 ? chosen : prefs.contentRatings;
 }
 
-/** Builds `/cdn/v1/browse` parameters. Filters chosen in the search override preferences. */
+/** Builds `/api/browse` parameters. Filters chosen in the search override preferences. */
 export function buildBrowseParams(
   request: SearchRequest,
   page: number,
   prefs: Preferences,
-  tagGroups: TagSection[]
+  tags: TagSection[]
 ): CatalogueParams {
   const filters = (request.filters ?? {}) as Record<string, unknown>;
   const title = request.query?.trim() ?? "";
   const included: string[] = [];
   const excluded: string[] = [];
-  for (const { id } of tagGroups) {
-    const value = filters[id] as SelectValue;
+  for (const group of tags) {
+    const value = filters[group.id] as SelectValue;
     included.push(...(value?.include ?? []));
-    excluded.push(...(value?.exclude ?? []));
+  }
+  for (const group of TAG_OPTIONS) {
+    const value = filters[`without_${group.id}`] as SelectValue;
+    excluded.push(...(value?.include ?? []));
   }
   const selected = (id: string) => (filters[id] as SelectValue)?.include ?? [];
+  const mode = text(filters.tag_mode);
 
-  // Best Match ranks by the text query, so without one the site's default order applies.
-  let sort = request.sort?.key ?? (title ? SORT_RELEVANCE : SORT_LATEST);
-  if (sort === SORT_RELEVANCE && !title) sort = SORT_LATEST;
+  // Best Match only means something with a text query; otherwise use the site's default.
+  let sort = request.sort?.key ?? (title ? SORT_RELEVANCE : "follows");
+  if (sort === SORT_RELEVANCE && !title) sort = "follows";
 
   const params = catalogueParams(prefs, searchRatings(request, prefs), excluded);
+  const min = text(filters.chapters_min);
+  const max = text(filters.chapters_max);
+  const from = text(filters.year_from);
+  const to = text(filters.year_to);
+
   return {
     ...params,
     limit: PAGE_SIZE,
     q: title || undefined,
-    originalLanguage: selected("languages").join(",") || params.originalLanguage,
-    genres: included.join(",") || undefined,
-    genreMode: text(filters.genre_mode),
-    excludeMode: text(filters.exclude_mode),
+    tags: included.join(",") || undefined,
+    without: params.without || undefined,
+    mode: mode === "any" ? "any" : undefined,
+    origin: selected("origins").join(",") || params.origin,
+    status: selected("statuses").join(",") || undefined,
     demographic: selected("demographics").join(",") || undefined,
-    status:
-      selected("statuses")
-        .map((id) => STATUS_OPTIONS.find((option) => option.id === id)?.value ?? id)
-        .join(",") || undefined,
-    author: text(filters.author),
-    yearFrom: text(filters.year_from),
-    yearTo: text(filters.year_to),
-    chaptersMin: text(filters.chapters_min),
-    chaptersMax: text(filters.chapters_max),
+    by: text(filters.author),
+    publisher: text(filters.publisher),
+    from,
+    to,
+    ch: min || max ? `${min ?? ""}-${max ?? ""}` : undefined,
     sort,
-    order: request.sort?.ascending ? "asc" : "desc",
+    reverse: request.sort?.ascending ? true : undefined,
     page,
   };
 }

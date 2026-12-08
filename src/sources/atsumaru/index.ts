@@ -269,8 +269,10 @@ export default class Atsumaru implements Delegate {
       `/api/read/chapter?mangaId=${contentId}&chapterId=${chapterId}`
     );
     const data = await response.json<AtsumaruReadChapterResponse>();
-    const pages = (data.readChapter?.pages || []).map((page) => ({
-      url: formatImageUrl(page.image),
+    const images = (data.readChapter?.pages || []).map((page) => page.image);
+    const numberedImages = getNumberedImages(images);
+    const pages = numberedImages.map((image) => ({
+      url: formatImageUrl(image),
     }));
 
     this.pageCache.set(key, { fetchedAt: Date.now(), pages });
@@ -317,6 +319,32 @@ export default class Atsumaru implements Delegate {
     this.scanlatorMapCache.set(contentId, scanlators);
     return scanlators;
   }
+}
+
+/** Sort numbered page filenames into file order, keeping API order otherwise. */
+function getNumberedImages(images: string[]): string[] {
+  const numbered = images.map((image) => {
+    const filename = image.split(/[?#]/, 1)[0].split("/").at(-1) ?? "";
+    const stem = filename.split(".", 1)[0];
+    if (!/^\d+$/.test(stem)) return null;
+
+    // Normalize leading zeroes so names like `01.webp` and `1.webp` collide.
+    return { image, number: stem.replace(/^0+(?=\d)/, "") };
+  });
+
+  if (numbered.some((entry) => entry === null)) return images;
+
+  const entries = numbered as { image: string; number: string }[];
+  const numbers = new Set(entries.map((entry) => entry.number));
+  if (numbers.size !== entries.length) return images;
+
+  return entries
+    .sort(
+      (a, b) =>
+        a.number.length - b.number.length ||
+        (a.number < b.number ? -1 : a.number > b.number ? 1 : 0)
+    )
+    .map((entry) => entry.image);
 }
 
 /** Maps API `{ id, name }` entries to options, or returns the fallback if there are none. */

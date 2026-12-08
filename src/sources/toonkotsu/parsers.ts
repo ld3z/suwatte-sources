@@ -32,9 +32,10 @@ const ID_REGEX = /^w[0-9a-z]{8}$/;
 /** Extracts a title id from a pasted `toonkotsu.com/manga/{id}` URL. */
 export function parseDeepLinkId(value: string): string | null {
   const id = value.match(
-    /^(?:https?:\/\/)?(?:www\.)?toonkotsu\.com\/manga\/(w[0-9a-z]{8})(?:[-/?#]|$)/i
+    /(?:^|[^\w.-])(?:https?:\/\/)?(?:www\.)?toonkotsu\.com\/manga\/(w[0-9a-z]{8})(?:[-/?#\s,)]|$)/i
   )?.[1];
-  return id && ID_REGEX.test(id) ? id : null;
+  const normalized = id?.toLowerCase();
+  return normalized && ID_REGEX.test(normalized) ? normalized : null;
 }
 
 const toAbsoluteUrl = (path: string): string =>
@@ -262,11 +263,42 @@ export function parseDescription(html: string): string | undefined {
 const numberValue = (value: string | number | null | undefined): number =>
   typeof value === "number" ? value : Number(value ?? "");
 
+function parseDate(value: string | number | null | undefined): Date | undefined {
+  if (value === null || value === undefined || value === "") return undefined;
+
+  const numeric = typeof value === "number" ? value : /^\d+(?:\.\d+)?$/.test(value) ? Number(value) : NaN;
+  if (Number.isFinite(numeric) && numeric <= 0) return undefined;
+  const date = Number.isFinite(numeric)
+    ? new Date(Math.abs(numeric) < 1_000_000_000_000 ? numeric * 1000 : numeric)
+    : new Date(value);
+  return Number.isNaN(date.getTime()) ? undefined : date;
+}
+
+function chapterDate(entry: ChapterEntry): Date | undefined {
+  const candidates = [
+    entry.date,
+    entry.added,
+    entry.feedDate,
+    entry.addedAt,
+    entry.createdAt,
+    entry.publishedAt,
+    entry.releaseDate,
+    entry.uploadedAt,
+    entry.updatedAt,
+    entry.at,
+  ];
+  for (const value of candidates) {
+    const date = parseDate(value);
+    if (date) return date;
+  }
+  return undefined;
+}
+
 /** Each release in the chapter list becomes its own Suwatte chapter. */
 export function toChapters({ chapters }: ChaptersResponse): Chapter[] {
-  return chapters.map((entry: ChapterEntry, index) => {
+  // The API lists chapters oldest first, so expose the latest upload first.
+  return chapters.slice().reverse().map((entry: ChapterEntry, index) => {
     const number = numberValue(entry.number);
-    const at = entry.date ?? entry.added ?? entry.feedDate;
     const groups = (entry.groups ?? []).map((name) => cleanText(name)).filter(Boolean);
     return {
       id: entry.id,
@@ -275,7 +307,7 @@ export function toChapters({ chapters }: ChaptersResponse): Chapter[] {
       volume: numberValue(entry.volume) > 0 ? numberValue(entry.volume) : undefined,
       language: "en",
       title: cleanText(entry.title) || undefined,
-      date: at ? new Date(at) : undefined,
+      date: chapterDate(entry),
       webUrl: `${BASE_URL}/read/${encodeURIComponent(entry.id)}`,
       providers: groups.length
         ? groups.map((name) => ({ id: name.toLowerCase().replace(/[^a-z0-9]+/g, "-"), name, links: [] }))

@@ -142,6 +142,7 @@ export function buildBrowseParams(
     ch: min || max ? `${min ?? ""}-${max ?? ""}` : undefined,
     sort,
     reverse: request.sort?.ascending ? true : undefined,
-    page,
+    // The app numbers pages from one; Toonkotsu's API starts at zero.
+    page: page - 1,
   };
 }

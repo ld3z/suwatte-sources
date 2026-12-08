@@ -215,7 +215,7 @@ export default class Toonkotsu implements Delegate {
       const data = await this.getJson<PagedResponse>("/api/browse", {
         ...params,
         sort: "updated",
-        page,
+        page: page - 1,
       });
       const facts = await this.getFacts(data.items.map((item) => item.id));
       return {
@@ -253,7 +253,7 @@ export default class Toonkotsu implements Delegate {
         return this.getJson<PagedResponse>("/api/browse", {
           ...params,
           ...feed.source.params,
-          page,
+          page: page - 1,
         });
       default:
         return Promise.resolve({ items: [] });
@@ -276,17 +276,10 @@ export default class Toonkotsu implements Delegate {
     const deepLinkId = parseDeepLinkId(request.query?.trim() ?? "");
     if (deepLinkId) {
       try {
-        const content = await this.getContent(deepLinkId);
+        const title = await this.getTitle(deepLinkId);
+        if (!title) throw new Error(`Toonkotsu has no title with id ${deepLinkId}.`);
         return {
-          items: [
-            {
-              id: deepLinkId,
-              title: content.title,
-              coverImage: content.coverImage,
-              webUrl: content.webUrl,
-              rating: content.rating,
-            },
-          ],
+          items: toItems([title]),
           isLastPage: true,
         };
       } catch (error) {

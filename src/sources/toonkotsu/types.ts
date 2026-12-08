@@ -40,8 +40,9 @@ export interface TitleItem {
 export interface PagedResponse {
   items: TitleItem[];
   total?: number | null;
+  /** Zero-based page index returned by the API. */
   page?: number;
-  /** Total number of pages; the site numbers pages from one. */
+  /** Total number of pages. */
   pages?: number;
 }
 
@@ -63,13 +64,20 @@ export interface ChapterEntry {
   title?: string | null;
   volume?: string | number | null;
   pages?: number | null;
-  date?: string | null;
+  date?: string | number | null;
   groups?: string[] | null;
   /** Other uploads of the same chapter, one per group. */
   also?: string[] | null;
   external?: string | null;
-  added?: string | null;
-  feedDate?: string | null;
+  added?: string | number | null;
+  feedDate?: string | number | null;
+  addedAt?: string | number | null;
+  createdAt?: string | number | null;
+  updatedAt?: string | number | null;
+  publishedAt?: string | number | null;
+  releaseDate?: string | number | null;
+  uploadedAt?: string | number | null;
+  at?: string | number | null;
 }
 
 export interface ChaptersResponse {

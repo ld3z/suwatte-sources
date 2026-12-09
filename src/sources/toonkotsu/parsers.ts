@@ -298,23 +298,41 @@ function chapterDate(entry: ChapterEntry): Date | undefined {
 /** Each release in the chapter list becomes its own Suwatte chapter. */
 export function toChapters({ chapters }: ChaptersResponse): Chapter[] {
   // The API lists chapters oldest first, so expose the latest upload first.
-  return chapters.slice().reverse().map((entry: ChapterEntry, index) => {
+  // Fill the result backwards instead of allocating a second full-size array.
+  const result = new Array<Chapter>(chapters.length);
+  const providerIds = new Map<string, string>();
+  for (let index = 0; index < chapters.length; index++) {
+    const entry: ChapterEntry = chapters[chapters.length - index - 1];
     const number = numberValue(entry.number);
-    const groups = (entry.groups ?? []).map((name) => cleanText(name)).filter(Boolean);
-    return {
+    const volumeNumber = numberValue(entry.volume);
+    let providers: Chapter["providers"] = undefined;
+    if (entry.groups?.length) {
+      providers = [];
+      for (const group of entry.groups) {
+        const name = cleanText(group);
+        if (!name) continue;
+        let id = providerIds.get(name);
+        if (!id) {
+          id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+          providerIds.set(name, id);
+        }
+        providers.push({ id, name, links: [] });
+      }
+      if (!providers.length) providers = undefined;
+    }
+    result[index] = {
       id: entry.id,
       index,
       number: Number.isFinite(number) && number >= 0 ? number : -1,
-      volume: numberValue(entry.volume) > 0 ? numberValue(entry.volume) : undefined,
+      volume: volumeNumber > 0 ? volumeNumber : undefined,
       language: "en",
       title: cleanText(entry.title) || undefined,
       date: chapterDate(entry),
       webUrl: `${BASE_URL}/read/${encodeURIComponent(entry.id)}`,
-      providers: groups.length
-        ? groups.map((name) => ({ id: name.toLowerCase().replace(/[^a-z0-9]+/g, "-"), name, links: [] }))
-        : undefined,
+      providers: providers?.length ? providers : undefined,
     };
-  });
+  }
+  return result;
 }
 
 // ================================ Reader ================================

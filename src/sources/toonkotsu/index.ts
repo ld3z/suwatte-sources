@@ -123,6 +123,7 @@ export default class Toonkotsu implements Delegate {
 
   private titleCache = new Map<string, Cached<TitleItem | undefined>>();
   private chapterCache = new Map<string, Cached<ChaptersResponse>>();
+  private parsedChapterCache = new Map<string, Cached<Chapter[]>>();
   private tagsPromise?: Promise<Tag[]>;
 
   constructor() {
@@ -233,7 +234,12 @@ export default class Toonkotsu implements Delegate {
         sort: "updated",
         page: page - 1,
       });
-      const facts = await this.getFacts(data.items.map((item) => item.id));
+      // Browse responses often include each title's latest chapter already.
+      // Only pay for the facts request when a card needs that fallback label.
+      const missingLatest = data.items
+        .filter((item) => !item.latest?.label)
+        .map((item) => item.id);
+      const facts = await this.getFacts(missingLatest);
       return {
         items: toLatestItems(data, facts),
         isLastPage: !hasNextPage(data, page),
@@ -332,7 +338,9 @@ export default class Toonkotsu implements Delegate {
   // =============================== Chapters ===============================
 
   async getChapters(contentId: string): Promise<Chapter[]> {
-    return toChapters(await this.getChapterList(contentId));
+    return this.cached(this.parsedChapterCache, `chapters:${contentId}`, async () =>
+      toChapters(await this.getChapterList(contentId))
+    );
   }
 
   /**

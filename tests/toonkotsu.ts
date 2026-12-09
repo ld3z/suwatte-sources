@@ -88,6 +88,7 @@ export async function testToonkotsu(): Promise<void> {
 
   const chapters = toToonkotsuChapters({
     chapters: [
+      { id: "wq9cz10r0~x~abc3~ch0011", number: "11", pages: 20 },
       {
         id: "wq9cz10r0~x~abc1~ch0012",
         number: "12",
@@ -98,7 +99,6 @@ export async function testToonkotsu(): Promise<void> {
         groups: ["Group A", "Group B"],
         also: ["wq9cz10r0~x~abc2~ch0012"],
       },
-      { id: "wq9cz10r0~x~abc3~ch0011", number: "11", pages: 20 },
     ],
   });
   if (
@@ -117,9 +117,9 @@ export async function testToonkotsu(): Promise<void> {
   if (
     pages.length !== 3 ||
     pages[0].url !==
-      "https://toonkotsu.com/api/page/wq9cz10r0~x~abc1~ch0012/data/0?r=1" ||
+      "https://img.toonkotsu.com/api/page/wq9cz10r0~x~abc1~ch0012/data/0?r=1" ||
     pages[2].url !==
-      "https://toonkotsu.com/api/page/wq9cz10r0~x~abc1~ch0012/data/2?r=1" ||
+      "https://img.toonkotsu.com/api/page/wq9cz10r0~x~abc1~ch0012/data/2?r=1" ||
     pages[0].context !== undefined
   ) {
     throw new Error("Expected unencrypted per-page image URLs");
@@ -153,7 +153,50 @@ export async function testToonkotsu(): Promise<void> {
     throw new Error("Expected the new rating/origin/without browse parameters");
   }
 
-  console.log("\n6. Testing live catalogue access...");
+  console.log("\n6. Testing reader redirect and server-error recovery...");
+  const recovery = emulate(Toonkotsu) as any;
+  const retries: string[] = [];
+  recovery.pageFetch = {
+    get: async (url: string, config: any) => {
+      retries.push(`${url} ${JSON.stringify(config.cookies)}`);
+      return {
+        status: 200,
+        ok: true,
+        headers: { get: () => "image/svg+xml" },
+        bytes: async () => new Uint8Array(),
+        rebuild: () => ({ ok: true }),
+      };
+    },
+  };
+  const redirected = {
+    request: { url: "https://img.toonkotsu.com/api/page/ch1/data/0?r=1" },
+    status: 302,
+    headers: {
+      get: (name: string) =>
+        name === "location"
+          ? "https://i.cloudsstrservices.top/p/image"
+          : name === "set-cookie"
+            ? "tk_rs=abc123; Path=/api/page; HttpOnly"
+            : null,
+    },
+  };
+  await recovery.handlePageResponse(redirected);
+  if (!retries[0]?.startsWith("https://img.toonkotsu.com/api/page/ch1/data/0?r=2")) {
+    throw new Error("Expected page retries to run on the image host with its cookie");
+  }
+
+  let apiAttempts = 0;
+  recovery.api = {
+    get: async () => {
+      apiAttempts++;
+      if (apiAttempts < 3) throw { response: { status: 502 } };
+      return { json: async () => ({ items: [] }) };
+    },
+  };
+  await recovery.getJson("/api/titles", { ids: "wak1j3r6g" });
+  if (apiAttempts !== 3) throw new Error("Expected 502 responses to be retried");
+
+  console.log("\n7. Testing live catalogue access...");
   const toonkotsu = emulate(Toonkotsu);
   try {
     const home = await toonkotsu.getHomePage();

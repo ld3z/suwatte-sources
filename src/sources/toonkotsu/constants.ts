@@ -1,6 +1,8 @@
 import { LabeledOption } from "@suwatte/toolchain";
 
 export const BASE_URL = "https://toonkotsu.com";
+/** Reader pages are served from the image host, which hands out the retry cookie. */
+export const IMG_BASE_URL = "https://img.toonkotsu.com";
 /** `/api/browse` returns 36 titles per page; `/api/top` returns 50. */
 export const PAGE_SIZE = 36;
 export const TOP_PAGE_SIZE = 50;

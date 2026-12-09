@@ -14,6 +14,7 @@ import { load } from "cheerio";
 import {
   BASE_URL,
   EROTIC_TAGS,
+  IMG_BASE_URL,
   PORNOGRAPHIC_TAGS,
   TAG_OPTIONS,
   UNLISTED_TAGS,
@@ -319,13 +320,13 @@ export function toChapters({ chapters }: ChaptersResponse): Chapter[] {
 // ================================ Reader ================================
 
 /**
- * Pages are plain images served by `/api/page/{chapterId}/data/{index}`. The
- * first request for a page redirects to a signed CDN URL (a bot check); the
- * `r` query retries the same page through the origin, which is what the site's
- * own reader does after the redirect fails.
+ * Pages are served by `/api/page/{chapterId}/data/{index}` on the image host.
+ * The first request redirects to a signed CDN URL (a bot check); the `r` query
+ * retries the same page through the image host with its session cookie, which
+ * is what the site's own reader does after the redirect fails.
  */
 export function toChapterPages(chapterId: string, count: number): ChapterPage[] {
   if (!Number.isInteger(count) || count <= 0) return [];
-  const path = `${BASE_URL}/api/page/${encodeURIComponent(chapterId)}/data/`;
+  const path = `${IMG_BASE_URL}/api/page/${encodeURIComponent(chapterId)}/data/`;
   return Array.from({ length: count }, (_, index) => ({ url: `${path}${index}?r=1` }));
 }

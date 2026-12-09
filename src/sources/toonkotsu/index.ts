@@ -22,6 +22,7 @@ import {
   BASE_URL,
   FEEDS,
   FeedDefinition,
+  IMG_BASE_URL,
 } from "./constants";
 import { flattenSvgPage, nextPageUrl, redirectCookies } from "./image";
 import { info } from "./info";
@@ -64,6 +65,15 @@ const IMAGE_REGEX = /\.(?:avif|gif|jpe?g|png|webp|bin)(?:[?#]|$)/i;
 const acceptAnyStatus = () => true;
 /** Titles, chapters and tags are reused by the detail and page calls. */
 const CACHE_MS = 60_000;
+/** The origin answers 502 during bursts; retry before surfacing the failure. */
+const SERVER_ERROR_RETRIES = 2;
+const SERVER_ERROR_DELAY_MS = 300;
+
+/** Waits when the runtime provides timers; otherwise resolves immediately. */
+function wait(ms: number): Promise<void> {
+  const setTimer = (globalThis as any).setTimeout;
+  return typeof setTimer === "function" ? new Promise((resolve) => setTimer(resolve, ms)) : Promise.resolve();
+}
 
 interface Cached<T> {
   at: number;
@@ -103,6 +113,7 @@ export default class Toonkotsu implements Delegate {
   /** API calls keep their own budget, so page loads don't hold up browsing. */
   private api = new HttpClient({
     baseUrl: BASE_URL,
+    retries: { count: 2, delay: 250 },
     rateLimit: {
       permits: 5,
       period: 1,
@@ -121,8 +132,9 @@ export default class Toonkotsu implements Delegate {
 
   /**
    * A page's first request 302s to a signed CDN URL that the app can't always
-   * reach; retrying the origin (as the site's reader does) serves the image
-   * directly. Split pages arrive as an SVG wrapper, which is flattened here.
+   * reach; retrying the image host with its cookie (as the site's reader does)
+   * serves the image directly. Split pages arrive as an SVG wrapper, which is
+   * flattened here.
    */
   private async handlePageResponse(response: HttpResponse): Promise<HttpResponse> {
     const url = response.request.url;
@@ -132,7 +144,11 @@ export default class Toonkotsu implements Delegate {
     for (let attempt = 0; attempt < 5 && current.status >= 300 && current.status < 400; attempt++) {
       const location = current.headers.get("location");
       if (!location || location.startsWith(`${BASE_URL}/`)) break;
-      current = await this.pageFetch.get(nextPageUrl(current.request.url), {
+      // The cookie is issued by the image host; retry there, not on the site host.
+      const retryUrl = location.startsWith(`${IMG_BASE_URL}/`)
+        ? nextPageUrl(location)
+        : nextPageUrl(current.request.url);
+      current = await this.pageFetch.get(retryUrl, {
         maxRedirects: 0,
         validateStatus: acceptAnyStatus,
         cookies: redirectCookies(current.headers.get("set-cookie")),
@@ -358,8 +374,17 @@ export default class Toonkotsu implements Delegate {
   // =============================== Helpers ===============================
 
   private async getJson<T>(path: string, params: Record<string, string | number | boolean | undefined> = {}): Promise<T> {
-    const response = await this.api.get(path, { params: toQueryParams(params) });
-    return response.json<T>();
+    const query = toQueryParams(params);
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const response = await this.api.get(path, { params: query });
+        return response.json<T>();
+      } catch (error) {
+        const status = (error as any)?.response?.status;
+        if (typeof status !== "number" || status < 500 || attempt >= SERVER_ERROR_RETRIES) throw error;
+        await wait(SERVER_ERROR_DELAY_MS * (attempt + 1));
+      }
+    }
   }
 
   private getTitle(id: string): Promise<TitleItem | undefined> {

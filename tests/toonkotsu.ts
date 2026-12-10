@@ -196,7 +196,94 @@ export async function testToonkotsu(): Promise<void> {
   await recovery.getJson("/api/titles", { ids: "wak1j3r6g" });
   if (apiAttempts !== 3) throw new Error("Expected 502 responses to be retried");
 
-  console.log("\n7. Testing live catalogue access...");
+  console.log("\n7. Testing ranking feed pagination...");
+  const ranked = Array.from({ length: 60 }, (_, i) => ({
+    id: `w${String(i).padStart(8, "0")}`,
+    title: `Ranked ${i}`,
+  }));
+  const paged = emulate(Toonkotsu) as any;
+  const requests: string[] = [];
+  paged.api = {
+    get: async (path: string, config: any) => {
+      requests.push(`${path} ${JSON.stringify(config.params)}`);
+      if (path === "/api/home/popular") {
+        return {
+          json: async () => ({ items: ranked, total: ranked.length, page: 0, pages: 1 }),
+        };
+      }
+      if (path === "/api/top") {
+        const apiPage = Number(config.params.page);
+        const topItems = Array.from({ length: 100 }, (_, i) => ({
+          id: `w${String(i).padStart(8, "0")}`,
+          title: `Top ${i}`,
+        }));
+        return {
+          json: async () => ({
+            items: topItems.slice(apiPage * 50, apiPage * 50 + 50),
+            page: apiPage,
+            pages: 2,
+          }),
+        };
+      }
+      if (path === "/api/browse") {
+        const apiPage = Number(config.params.page);
+        const browseItems = Array.from({ length: 36 }, (_, i) => {
+          const index = apiPage * 36 + i;
+          return {
+            // The first browse card repeats a ranked title; it must be skipped.
+            id: index === 0 ? "w00000000" : `w9${String(index).padStart(7, "0")}`,
+            title: `Browse ${index}`,
+          };
+        });
+        return {
+          json: async () => ({ items: browseItems, total: 72, page: apiPage, pages: 2 }),
+        };
+      }
+      return { json: async () => ({ items: [] }) };
+    },
+  };
+  const today = await paged.getItemList({ key: "popular-today" }, 1);
+  if (
+    today.items.length !== 36 ||
+    today.isLastPage !== false ||
+    today.items[0]?.title !== "Ranked 0"
+  ) {
+    throw new Error("Expected the first Popular Today page to be a 36-item page");
+  }
+  const todayMore = await paged.getItemList({ key: "popular-today" }, 2);
+  if (
+    todayMore.items.length !== 36 ||
+    todayMore.isLastPage !== false ||
+    !todayMore.items.some((item) => item.title.startsWith("Browse "))
+  ) {
+    throw new Error("Expected Popular Today to keep loading from the browse catalog");
+  }
+  if (!requests.some((request) => request.includes('"period":"day"'))) {
+    throw new Error("Expected Popular Today to request the day period");
+  }
+  const top = await paged.getItemList({ key: "top-rated" }, 1);
+  const topMore = await paged.getItemList({ key: "top-rated" }, 3);
+  const topLast = await paged.getItemList({ key: "top-rated" }, 5);
+  if (
+    top.items.length !== 36 ||
+    top.isLastPage !== false ||
+    topMore.items.length !== 36 ||
+    topMore.isLastPage !== false ||
+    !topMore.items.some((item) => item.title.startsWith("Browse ")) ||
+    topLast.items.length !== 27 ||
+    topLast.isLastPage !== true
+  ) {
+    throw new Error("Expected Top Rated to continue into the browse catalog without ending early");
+  }
+  const shownIds = [...top.items, ...topMore.items, ...topLast.items].map((item) => item.id);
+  if (new Set(shownIds).size !== shownIds.length) {
+    throw new Error("Expected ranked and browse titles not to repeat across pages");
+  }
+  if (!requests.some((request) => request.includes('"sort":"follows"'))) {
+    throw new Error("Expected popular feeds to continue with a follows-sorted browse catalog");
+  }
+
+  console.log("\n8. Testing live catalogue access...");
   const toonkotsu = emulate(Toonkotsu);
   try {
     const home = await toonkotsu.getHomePage();

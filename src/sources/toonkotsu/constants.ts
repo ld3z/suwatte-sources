@@ -29,6 +29,7 @@ export interface FeedDefinition {
 /** Home page feeds, in display order. Unknown feed keys fall back to the first entry. */
 export const FEEDS: FeedDefinition[] = [
   { id: "most-read", title: "Most Read", source: { kind: "top", metric: "follows" } },
+  { id: "popular-today", title: "Popular Today", source: { kind: "home", period: "day" } },
   { id: "trending", title: "Popular This Week", source: { kind: "home", period: "week" } },
   { id: "top-rated", title: "Top Rated", source: { kind: "top", metric: "rating" } },
   { id: "latest", title: "Latest Updates", source: { kind: "latest" } },

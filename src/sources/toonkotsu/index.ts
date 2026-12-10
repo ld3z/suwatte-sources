@@ -23,6 +23,7 @@ import {
   FEEDS,
   FeedDefinition,
   IMG_BASE_URL,
+  PAGE_SIZE,
 } from "./constants";
 import { flattenSvgPage, nextPageUrl, redirectCookies } from "./image";
 import { info } from "./info";
@@ -122,6 +123,10 @@ export default class Toonkotsu implements Delegate {
   });
 
   private titleCache = new Map<string, Cached<TitleItem | undefined>>();
+  /** Fixed-size ranking feeds are fetched once and paged locally by the app. */
+  private feedCache = new Map<string, Cached<TitleItem[]>>();
+  /** Browse pages appended after a ranking runs out. */
+  private feedBrowseCache = new Map<string, Cached<PagedResponse>>();
   private chapterCache = new Map<string, Cached<ChaptersResponse>>();
   private parsedChapterCache = new Map<string, Cached<Chapter[]>>();
   private tagsPromise?: Promise<Tag[]>;
@@ -246,40 +251,94 @@ export default class Toonkotsu implements Delegate {
       };
     }
 
-    const data = await this.loadFeed(feed, params, page);
-    // `/api/top` numbers its two pages from zero; Suwatte's `page` starts at one.
-    const lastPage =
-      feed.source.kind === "top" ? page >= (data.pages ?? 1) : !hasNextPage(data, page);
+    if (feed.source.kind === "browse") {
+      const data = await this.getJson<PagedResponse>("/api/browse", {
+        ...params,
+        ...feed.source.params,
+        page: page - 1,
+      });
+      return {
+        items: toItems(data.items),
+        isLastPage: !hasNextPage(data, page),
+      };
+    }
+
+    const start = (Math.max(1, page) - 1) * PAGE_SIZE;
+    const { items: all, exhausted } = await this.feedItems(feed, start + PAGE_SIZE);
     return {
-      items: toItems(data.items),
-      isLastPage: lastPage,
+      items: toItems(all.slice(start, start + PAGE_SIZE)),
+      isLastPage: exhausted && start + PAGE_SIZE >= all.length,
     };
   }
 
-  private loadFeed(
-    feed: FeedDefinition,
-    params: ReturnType<typeof catalogueParams>,
-    page: number
-  ): Promise<PagedResponse> {
-    switch (feed.source.kind) {
-      case "home":
-        return this.getJson<PagedResponse>("/api/home/popular", {
-          period: feed.source.period,
-        });
-      case "top":
-        return this.getJson<PagedResponse>("/api/top", {
+  /**
+   * Rankings are fixed lists: `/api/home/popular` answers all 60 titles at once
+   * and ignores paging, while `/api/top` supplies 50 per page. Neither can be
+   * paged by the app directly, so the whole list is read once, de-duplicated
+   * and cached, then sliced into `PAGE_SIZE` pages above.
+   */
+  private loadFixedFeed(feed: FeedDefinition): Promise<TitleItem[]> {
+    return this.cached(this.feedCache, `feed:${feed.id}`, async () => {
+      const responses: PagedResponse[] = [];
+      if (feed.source.kind === "home") {
+        responses.push(
+          await this.getJson<PagedResponse>("/api/home/popular", { period: feed.source.period })
+        );
+      } else if (feed.source.kind === "top") {
+        const first = await this.getJson<PagedResponse>("/api/top", {
           kind: feed.source.metric,
-          page: page - 1,
+          page: 0,
         });
-      case "browse":
-        return this.getJson<PagedResponse>("/api/browse", {
-          ...params,
-          ...feed.source.params,
-          page: page - 1,
-        });
-      default:
-        return Promise.resolve({ items: [] });
+        responses.push(first);
+        const pages = Math.max(1, first.pages ?? 1);
+        for (let apiPage = 1; apiPage < pages; apiPage++) {
+          const next = await this.getJson<PagedResponse>("/api/top", {
+            kind: feed.source.metric,
+            page: apiPage,
+          });
+          if (!next.items?.length) break;
+          responses.push(next);
+        }
+      }
+
+      const seen = new Set<string>();
+      return responses.flatMap((data) => data.items ?? []).filter((item) => {
+        if (!item?.id || seen.has(item.id)) return false;
+        seen.add(item.id);
+        return true;
+      });
+    });
+  }
+
+  /**
+   * The rankings are finite, so deeper pages continue with the full catalogue
+   * sorted the same way (popularity for the daily/weekly/monthly/all-time
+   * feeds). Titles already present in the ranking are skipped to avoid dupes.
+   */
+  private async feedItems(
+    feed: FeedDefinition,
+    needed: number
+  ): Promise<{ items: TitleItem[]; exhausted: boolean }> {
+    const fixed = await this.loadFixedFeed(feed);
+    const items = [...fixed];
+    const seen = new Set(fixed.map((item) => item.id).filter(Boolean));
+    const sort = feed.source.kind === "top" ? feed.source.metric : "follows";
+    let apiPage = 0;
+    let exhausted = false;
+
+    while (items.length < needed && !exhausted) {
+      const data = await this.cached(this.feedBrowseCache, `feed:${feed.id}:${apiPage}`, () =>
+        this.getJson<PagedResponse>("/api/browse", { sort, page: apiPage, limit: PAGE_SIZE })
+      );
+      for (const item of data.items ?? []) {
+        if (!item?.id || seen.has(item.id)) continue;
+        seen.add(item.id);
+        items.push(item);
+      }
+      exhausted = !hasNextPage(data, apiPage + 1);
+      apiPage++;
     }
+    return { items, exhausted };
   }
 
   // =============================== Search ===============================

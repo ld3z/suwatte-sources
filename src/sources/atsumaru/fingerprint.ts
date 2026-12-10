@@ -1,5 +1,5 @@
 /**
- * Request identities used by the shipped Android app (`moe.atsu` 1.0.61).
+ * Request identities used by the shipped Android app (`moe.atsu` 1.0.64).
  *
  * The app deliberately uses two different user agents:
  * - JSON API calls get `AtsuAndroid/<app version> (<device>; Android <release>)`.
@@ -15,7 +15,7 @@
  * install.
  */
 
-const APP_VERSION = "1.0.61";
+const APP_VERSION = "1.0.64";
 
 type DeviceProfile = {
   manufacturer: string;

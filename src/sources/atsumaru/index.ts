@@ -33,7 +33,13 @@ import {
 } from "./constants";
 import { appHeaders, IMAGE_USER_AGENT } from "./fingerprint";
 import { info } from "./info";
-import { toChapters, toContent, toItem } from "./parsers";
+import {
+  prefersStrip,
+  toChapterPages,
+  toChapters,
+  toContent,
+  toItem,
+} from "./parsers";
 import { buildSearchPath, parseDeepLinkId, parseSearchResponse } from "./search";
 import {
   allowedContentRatings,
@@ -45,13 +51,13 @@ import {
   AtsumaruAllChaptersResponse,
   AtsumaruAvailableFilters,
   AtsumaruBrowseResponse,
+  AtsumaruMangaInfo,
   AtsumaruMangaPageResponse,
-  AtsumaruReadPage,
   AtsumaruReadChapterResponse,
   AtsumaruSearchResponse,
   AtsumaruTag,
 } from "./types";
-import { formatImageUrl, matchesHiddenKeyword } from "./utils";
+import { isApiRequest, matchesHiddenKeyword } from "./utils";
 
 /** Matches the app's PREFETCH_FRESH window for reused chapter responses (5 minutes). */
 const PREFETCH_FRESH_MS = 5 * 60 * 1000;
@@ -69,11 +75,10 @@ export default class Atsumaru implements Delegate {
   });
 
   constructor() {
-    // The Android app uses its browser user agent for image bytes; API calls
-    // keep the AtsuAndroid user agent from the client configuration.
+    // The Android app uses its browser user agent for image bytes; API and
+    // search calls keep the AtsuAndroid user agent from the client config.
     this.client.interceptors.request.use((request) => {
-      const url = new URL(request.url, BASE_URL);
-      if (!url.pathname.startsWith("/api/")) {
+      if (!isApiRequest(request.url)) {
         request.headers.set("User-Agent", IMAGE_USER_AGENT);
       }
       return request;
@@ -82,6 +87,12 @@ export default class Atsumaru implements Delegate {
 
   /** Scanlator id -> name, per content id. */
   private scanlatorMapCache = new Map<string, Map<string, string>>();
+  /**
+   * The app's `MangaInfo`, fetched from `/api/manga/info`. It carries the
+   * `forceStrip` / `stripOverrides` flags that decide reader layout and are
+   * absent from `/api/manga/page`.
+   */
+  private mangaInfoCache = new Map<string, AtsumaruMangaInfo>();
   /** Like the app's `warmed` map: chapter page lists stay fresh for 5 minutes. */
   private pageCache = new Map<string, { fetchedAt: number; pages: ChapterPage[] }>();
   private cachedFilters: SearchFilter[] | null = null;
@@ -242,7 +253,10 @@ export default class Atsumaru implements Delegate {
   // =========================== Content Details ============================
 
   async getContent(contentId: string): Promise<Content> {
-    const response = await this.client.get(`/api/manga/page?id=${contentId}`);
+    const [response, mangaInfo] = await Promise.all([
+      this.client.get(`/api/manga/page?id=${contentId}`),
+      this.getMangaInfo(contentId),
+    ]);
     const data = await response.json<AtsumaruMangaPageResponse>();
     const page = data.mangaPage;
 
@@ -253,7 +267,7 @@ export default class Atsumaru implements Delegate {
       );
     }
 
-    return toContent(page, contentId);
+    return toContent(page, contentId, prefersStrip(mangaInfo));
   }
 
   // =============================== Chapters ===============================
@@ -282,12 +296,11 @@ export default class Atsumaru implements Delegate {
       `/api/read/chapter?mangaId=${contentId}&chapterId=${chapterId}`
     );
     const data = await response.json<AtsumaruReadChapterResponse>();
-    const readPages = orderReadPages(data.readChapter?.pages || []);
-    const pages = readPages.map((page) => ({
-      url: formatImageUrl(page.image),
-    }));
+    const pages = toChapterPages(data.readChapter?.pages || []);
 
-    this.pageCache.set(key, { fetchedAt: Date.now(), pages });
+    if (pages.length > 0) {
+      this.pageCache.set(key, { fetchedAt: Date.now(), pages });
+    }
     return pages;
   }
 
@@ -319,6 +332,28 @@ export default class Atsumaru implements Delegate {
     }
   }
 
+  /** `moe.atsu.reader.AtsuSource.info()` equivalent, cached per content id. */
+  private async getMangaInfo(contentId: string): Promise<AtsumaruMangaInfo | null> {
+    const cached = this.mangaInfoCache.get(contentId);
+    if (cached) {
+      return cached;
+    }
+
+    try {
+      const response = await this.client.get(
+        `/api/manga/info?mangaId=${contentId}`
+      );
+      const data = await response.json<AtsumaruMangaInfo>();
+      if (data && typeof data === "object" && typeof data.id === "string") {
+        this.mangaInfoCache.set(contentId, data);
+        return data;
+      }
+    } catch {
+      // Fall back to the content-type reading mode when this endpoint fails.
+    }
+    return null;
+  }
+
   private async getScanlators(contentId: string): Promise<Map<string, string>> {
     const cached = this.scanlatorMapCache.get(contentId);
     if (cached) return cached;
@@ -331,21 +366,6 @@ export default class Atsumaru implements Delegate {
     this.scanlatorMapCache.set(contentId, scanlators);
     return scanlators;
   }
-}
-
-/** Sort by explicit page number when complete and unique; otherwise keep API order. */
-function orderReadPages(pages: AtsumaruReadPage[]): AtsumaruReadPage[] {
-  const numbers = pages.map((page) => page.number);
-  if (
-    numbers.some(
-      (number) => typeof number !== "number" || !Number.isFinite(number)
-    ) ||
-    new Set(numbers).size !== pages.length
-  ) {
-    return pages;
-  }
-
-  return [...pages].sort((a, b) => a.number! - b.number!);
 }
 
 /** Maps API `{ id, name }` entries to options, or returns the fallback if there are none. */

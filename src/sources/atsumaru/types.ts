@@ -130,12 +130,34 @@ export interface AtsumaruAllChaptersResponse {
 }
 
 export interface AtsumaruReadPage {
-  id?: string;
   image: string;
-  number?: number;
   width?: number;
   height?: number;
-  aspectRatio?: number;
+  /** Set when this image is one half of a double-page spread. */
+  spreadStart?: boolean;
+  /** Which half of a spread this image represents ("left" / "right" when present). */
+  side?: string;
+}
+
+export interface AtsumaruInfoChapter {
+  id: string;
+  scanId?: string;
+  number?: number;
+  index?: number;
+}
+
+/**
+ * The app's reader fetches this separately from `/api/manga/page` and uses it
+ * to decide webtoon ("strip") mode per title/scanlator. The manga page payload
+ * itself does not contain these fields.
+ */
+export interface AtsumaruMangaInfo {
+  id: string;
+  title?: string;
+  type?: string;
+  forceStrip?: boolean;
+  stripOverrides?: Record<string, boolean>;
+  chapters?: AtsumaruInfoChapter[];
 }
 
 export interface AtsumaruReadChapter {

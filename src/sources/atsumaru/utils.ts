@@ -87,3 +87,10 @@ export function matchesHiddenKeyword(
     .map((t) => t.toLowerCase());
   return keywords.some((k) => titles.some((t) => t.includes(k)));
 }
+
+/** Returns true for Atsumaru JSON API and Typesense search URLs. */
+export function isApiRequest(url: string): boolean {
+  const relative = url.replace(/^https?:\/\/atsu\.moe(?::\d+)?(?=\/|$)/i, "");
+  const [path] = relative.split(/[?#]/, 1);
+  return path.startsWith("/api/") || path.startsWith("/collections/");
+}

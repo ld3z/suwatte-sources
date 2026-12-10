@@ -1,5 +1,6 @@
 import {
   Chapter,
+  ChapterPage,
   Content,
   ContentRating,
   ContentStatus,
@@ -17,7 +18,10 @@ import { BASE_URL } from "./constants";
 import {
   AtsumaruBrowseItem,
   AtsumaruChapterItem,
+  AtsumaruInfoChapter,
+  AtsumaruMangaInfo,
   AtsumaruMangaPage,
+  AtsumaruReadPage,
 } from "./types";
 import { extractCover, formatImageUrl, nonEmpty } from "./utils";
 
@@ -52,7 +56,11 @@ function toStatistics(rawRating: unknown, rawViews: unknown) {
 
 // =============================== Content ================================
 
-export function toContent(page: AtsumaruMangaPage, contentId: string): Content {
+export function toContent(
+  page: AtsumaruMangaPage,
+  contentId: string,
+  preferStrip?: boolean
+): Content {
   const webUrl = `${BASE_URL}/manga/${contentId}`;
   const contentType = parseContentType(page.type);
   const trackerIds = parseTrackerIds(page);
@@ -65,9 +73,13 @@ export function toContent(page: AtsumaruMangaPage, contentId: string): Content {
     rating: parseContentRating(page),
     status: parseStatus(page.status),
     contentType,
-    readingMode: isVerticalType(contentType)
-      ? ReadingMode.VERTICAL
-      : ReadingMode.PAGED_MANGA,
+    // The app decides strip mode from MangaInfo.forceStrip / stripOverrides
+    // (see /api/manga/info), not from the content type alone. A title typed
+    // "Manga" can still be rendered as a vertical strip.
+    readingMode:
+      (preferStrip ?? isVerticalType(contentType))
+        ? ReadingMode.VERTICAL
+        : ReadingMode.PAGED_MANGA,
     summary: page.synopsis || undefined,
     additionalTitles: parseAdditionalTitles(page),
     credits: nonEmpty(parseCredits(page)),
@@ -275,4 +287,91 @@ function parseTimestamp(value: unknown): Date | undefined {
   if (!value) return undefined;
   const time = typeof value === "number" ? value : Number(value);
   return !isNaN(time) && time > 0 ? new Date(time) : undefined;
+}
+
+// =============================== Reader =================================
+
+/**
+ * Mirrors AtsuSource.isStrip() for the newest chapter. The app resolves this
+ * per scanlator, while Suwatte exposes one reading mode for the whole title.
+ */
+export function prefersStrip(info: AtsumaruMangaInfo | null): boolean | undefined {
+  if (!info) return undefined;
+
+  let newestChapter: AtsumaruInfoChapter | undefined;
+  let maxNumber = -Infinity;
+  for (const ch of info.chapters ?? []) {
+    if (
+      typeof ch.number === "number" &&
+      Number.isFinite(ch.number) &&
+      ch.number > maxNumber
+    ) {
+      maxNumber = ch.number;
+      newestChapter = ch;
+    }
+  }
+
+  const scanId = newestChapter?.scanId;
+  const overrides = info.stripOverrides ?? {};
+  if (
+    typeof scanId === "string" &&
+    Object.prototype.hasOwnProperty.call(overrides, scanId) &&
+    typeof overrides[scanId] === "boolean"
+  ) {
+    return overrides[scanId];
+  }
+
+  if (info.forceStrip === true) return true;
+  if (typeof info.type === "string") return info.type !== "Manga";
+  return undefined;
+}
+
+/**
+ * Rebuilds the app's page-shape descriptor in ChapterPage.context for image
+ * interceptors. The current source contract does not expose it to the reader.
+ */
+export function pageShapeContext(
+  page: AtsumaruReadPage
+): Record<string, string | number | boolean> {
+  const width =
+    typeof page.width === "number" && Number.isFinite(page.width) && page.width > 0
+      ? Math.trunc(page.width)
+      : 0;
+  const height =
+    typeof page.height === "number" &&
+    Number.isFinite(page.height) &&
+    page.height > 0
+      ? Math.trunc(page.height)
+      : 0;
+  const ratio = width > 0 ? height / width : 1;
+  const ratioText = Number.isInteger(ratio) ? ratio + ".0" : String(ratio);
+  const side = typeof page.side === "string" ? page.side : undefined;
+  const spreadStart = page.spreadStart === true;
+  const shape =
+    ratioText +
+    ";" +
+    width +
+    ";" +
+    height +
+    (side === undefined ? "" : ";" + side) +
+    (spreadStart ? ";s" : "");
+
+  return {
+    width,
+    height,
+    spreadStart,
+    ...(side === undefined ? {} : { side }),
+    shape,
+  };
+}
+
+/** Converts API pages in the exact order returned by Atsumaru's reader endpoint. */
+export function toChapterPages(readPages: AtsumaruReadPage[]): ChapterPage[] {
+  return readPages.map((page) => ({
+    url: formatImageUrl(page.image),
+    // ChapterPage.context is available to image interceptors. The reader
+    // itself has no page-layout field, so this preserves metadata without
+    // claiming the host can apply Atsumaru's spread or strip layout.
+    context: pageShapeContext(page),
+  }));
 }

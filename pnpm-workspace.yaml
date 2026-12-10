@@ -1,13 +1,13 @@
 allowBuilds:
   esbuild: true
 minimumReleaseAgeExclude:
-  - '@tsrs/darwin-arm64@7.1.0-beta.tsrs7 || 7.1.0-beta.tsrs9'
-  - '@tsrs/darwin-x64@7.1.0-beta.tsrs7 || 7.1.0-beta.tsrs9'
-  - '@tsrs/linux-arm64-gnu@7.1.0-beta.tsrs7 || 7.1.0-beta.tsrs9'
-  - '@tsrs/linux-arm64-musl@7.1.0-beta.tsrs7 || 7.1.0-beta.tsrs9'
-  - '@tsrs/linux-x64-gnu@7.1.0-beta.tsrs7 || 7.1.0-beta.tsrs9'
-  - '@tsrs/linux-x64-musl@7.1.0-beta.tsrs7 || 7.1.0-beta.tsrs9'
-  - '@tsrs/win32-arm64@7.1.0-beta.tsrs7 || 7.1.0-beta.tsrs9'
-  - '@tsrs/win32-x64@7.1.0-beta.tsrs7 || 7.1.0-beta.tsrs9'
-  - tsrs@7.1.0-beta.tsrs7 || 7.1.0-beta.tsrs9 || 7.1.0-rc.1
+  - '@tsrs/darwin-arm64@7.1.0-beta.tsrs7 || 7.1.0-beta.tsrs9 || 7.1.0-rc.3'
+  - '@tsrs/darwin-x64@7.1.0-beta.tsrs7 || 7.1.0-beta.tsrs9 || 7.1.0-rc.3'
+  - '@tsrs/linux-arm64-gnu@7.1.0-beta.tsrs7 || 7.1.0-beta.tsrs9 || 7.1.0-rc.3'
+  - '@tsrs/linux-arm64-musl@7.1.0-beta.tsrs7 || 7.1.0-beta.tsrs9 || 7.1.0-rc.3'
+  - '@tsrs/linux-x64-gnu@7.1.0-beta.tsrs7 || 7.1.0-beta.tsrs9 || 7.1.0-rc.3'
+  - '@tsrs/linux-x64-musl@7.1.0-beta.tsrs7 || 7.1.0-beta.tsrs9 || 7.1.0-rc.3'
+  - '@tsrs/win32-arm64@7.1.0-beta.tsrs7 || 7.1.0-beta.tsrs9 || 7.1.0-rc.3'
+  - '@tsrs/win32-x64@7.1.0-beta.tsrs7 || 7.1.0-beta.tsrs9 || 7.1.0-rc.3'
+  - tsrs@7.1.0-beta.tsrs7 || 7.1.0-beta.tsrs9 || 7.1.0-rc.1 || 7.1.0-rc.3
   - '@suwatte/toolchain@1.3.0'

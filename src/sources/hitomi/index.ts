@@ -61,6 +61,12 @@ export default class Hitomi implements Delegate {
   client = new HttpClient({
     timeout: 30_000,
     retries: 2,
+    // The index and gallery lists fan out into many parallel ranged requests;
+    // keep them bounded so a single feed cannot burst the CDN.
+    rateLimit: {
+      permits: 12,
+      period: 1,
+    },
     headers: {
       Referer: `${BASE_URL}/`,
       Origin: BASE_URL,

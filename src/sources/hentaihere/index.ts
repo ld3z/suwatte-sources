@@ -21,6 +21,7 @@ import {
   UIForm,
 } from "@suwatte/toolchain";
 
+import { CACHE_TTL, SourceCache, stableKey } from "../../shared/cache";
 import {
   BASE_URL,
   DETAIL_CACHE_TTL_MS,
@@ -90,6 +91,8 @@ export default class HentaiHere implements Delegate {
     string,
     { detail: ParsedDetail; fetchedAt: number }
   >();
+  /** Listing/search results by route + preferences. */
+  private listingCache = new SourceCache();
 
   getConfiguration(): SourceConfiguration {
     return { imageReferer: HOME_URL };
@@ -278,11 +281,23 @@ export default class HentaiHere implements Delegate {
     data: Record<string, unknown>
   ): Promise<void> {
     await savePreferences(data ?? {});
+    this.listingCache.clear();
   }
 
   // =============================== Helpers ===============================
 
   private async executeRoute(
+    route: { path: string; params?: Record<string, string | number> },
+    prefs: Preferences,
+    singlePage: boolean
+  ): Promise<PagedItemList> {
+    const key = `listing:${stableKey(route)}:${singlePage}:${stableKey(prefs)}`;
+    return this.listingCache.cached(key, CACHE_TTL.feed, () =>
+      this.executeRouteUncached(route, prefs, singlePage)
+    );
+  }
+
+  private async executeRouteUncached(
     route: { path: string; params?: Record<string, string | number> },
     prefs: Preferences,
     singlePage: boolean

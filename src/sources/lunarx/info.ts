@@ -4,7 +4,7 @@ import { BASE_URL } from "./constants";
 export const info: SourceInfo = {
   id: "en.ldez.lunarx.novels",
   name: "Lunar (Novels)",
-  version: 1.2,
+  version: 1.3,
   website: `${BASE_URL}/novel`,
   languages: ["en"],
   rating: ContentRating.MATURE,

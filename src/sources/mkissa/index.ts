@@ -72,7 +72,7 @@ export default class Mkissa implements Delegate {
 
   client = new HttpClient({
     baseUrl: "https://api.mkissa.net",
-    rateLimit: { permits: 5, period: 1 },
+    rateLimit: { permits: 8, period: 1 },
     headers: {
       Accept: "*/*",
       Origin: BASE_URL,
@@ -285,19 +285,27 @@ export default class Mkissa implements Delegate {
     if (!groups.length) throw new Error(`No pages available for chapter ${chapter}.`);
     const first = toChapterPages(contentId, chapterId, groups);
     if (!first.length) throw new Error(`No images available for chapter ${chapter}.`);
+    // Page offsets are independent; fetching them together avoids one
+    // round-trip per 100 pages on long chapters.
     const total = pages?.pageInfo?.total ?? 1;
-    for (let offset = 1; offset < total; offset++) {
-      const extra = await this.api.querySigned<{ chapterPages?: ChapterPages }>(
-        API_HASH.chapterPages,
-        {
-          mangaId: contentId,
-          translationType: type,
-          chapterString: chapter,
-          limit: CHAPTER_PAGE_LIMIT,
-          offset,
-        }
+    if (total > 1) {
+      const extras = await Promise.all(
+        Array.from({ length: total - 1 }, (_, i) =>
+          this.api.querySigned<{ chapterPages?: ChapterPages }>(
+            API_HASH.chapterPages,
+            {
+              mangaId: contentId,
+              translationType: type,
+              chapterString: chapter,
+              limit: CHAPTER_PAGE_LIMIT,
+              offset: i + 1,
+            }
+          )
+        )
       );
-      first.push(...toChapterPages(contentId, chapterId, extra.chapterPages?.edges ?? []));
+      for (const extra of extras) {
+        first.push(...toChapterPages(contentId, chapterId, extra.chapterPages?.edges ?? []));
+      }
     }
     return first;
   }

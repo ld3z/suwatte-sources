@@ -12,6 +12,7 @@ import { testChikariComics } from "./chikari-comics";
 import { testLunar } from "./lunar";
 import { testNovelBuddy } from "./novelbuddy";
 import { testNovelArchive } from "./novel-archive";
+import { testNovelPing } from "./novelping";
 import { testToonkotsu } from "./toonkotsu";
 import { testYaoiMe } from "./yaoime";
 import { testDynasty } from "./dynasty";
@@ -39,6 +40,7 @@ async function main(): Promise<void> {
     await testLunar();
     await testNovelBuddy();
     await testNovelArchive();
+    await testNovelPing();
     await testToonkotsu();
     await testYaoiMe();
     await testDynasty();

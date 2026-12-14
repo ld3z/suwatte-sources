@@ -44,13 +44,15 @@ import {
   AtsumaruSearchResponse,
 } from "./types";
 
+import { CACHE_TTL, SourceCache } from "../../shared/cache";
+
 export default class AtsumaruNovels implements Delegate {
   static info: SourceInfo = info;
 
   client = new HttpClient({
     baseUrl: BASE_URL,
     rateLimit: {
-      permits: 2,
+      permits: 6,
       period: 1,
     },
     headers: {
@@ -62,6 +64,7 @@ export default class AtsumaruNovels implements Delegate {
   /** Scanlator id -> name, per content id. */
   private scanlatorMapCache = new Map<string, Map<string, string>>();
   private cachedFilters: SearchFilter[] | null = null;
+  private cache = new SourceCache();
 
   getConfiguration(): SourceConfiguration {
     return {
@@ -92,27 +95,33 @@ export default class AtsumaruNovels implements Delegate {
     const prefs = await loadPreferences();
     const feed = FEEDS.find((f) => f.id === request.key) ?? FEEDS[0];
 
-    const params = [
-      `offset=${(page - 1) * BROWSE_LIMIT}`,
-      `limit=${BROWSE_LIMIT}`,
-      "mediums=Novel",
-    ];
-    if (prefs.showAdult) params.push("adult=1");
-    if (prefs.excludedGenres.length > 0) {
-      params.push(`excludedTags=${prefs.excludedGenres.join(",")}`);
-    }
-    if (feed.timeframe) params.push(`timeframe=${feed.timeframe}`);
+    return this.cache.cached(
+      `feed:${request.key}:${page}`,
+      CACHE_TTL.feed,
+      async () => {
+        const params = [
+          `offset=${(page - 1) * BROWSE_LIMIT}`,
+          `limit=${BROWSE_LIMIT}`,
+          "mediums=Novel",
+        ];
+        if (prefs.showAdult) params.push("adult=1");
+        if (prefs.excludedGenres.length > 0) {
+          params.push(`excludedTags=${prefs.excludedGenres.join(",")}`);
+        }
+        if (feed.timeframe) params.push(`timeframe=${feed.timeframe}`);
 
-    const response = await this.client.get(
-      `/api/home2/${feed.endpoint}?${params.join("&")}`
+        const response = await this.client.get(
+          `/api/home2/${feed.endpoint}?${params.join("&")}`
+        );
+        const data = await response.json<AtsumaruBrowseResponse>();
+        const items = (data.items || []).map(toItem);
+
+        return {
+          items,
+          isLastPage: items.length < BROWSE_LIMIT,
+        };
+      }
     );
-    const data = await response.json<AtsumaruBrowseResponse>();
-    const items = (data.items || []).map(toItem);
-
-    return {
-      items,
-      isLastPage: items.length < BROWSE_LIMIT,
-    };
   }
 
   // =============================== Search ===============================
@@ -132,17 +141,14 @@ export default class AtsumaruNovels implements Delegate {
     let typeOptions = TYPE_OPTIONS;
     let statusOptions = STATUS_OPTIONS;
 
-    try {
-      const response = await this.client.get("/api/explore/availableFilters");
-      const data = await response.json<AtsumaruAvailableFilters>();
+    const data = await this.fetchAvailableFilters();
+    if (data) {
       genreOptions = toOptions(
         data.genres?.map((g) => ({ id: String(g.id), name: g.name })),
         genreOptions
       );
       typeOptions = toOptions(data.types, typeOptions);
       statusOptions = toOptions(data.statuses, statusOptions);
-    } catch {
-      // Keep the static fallback options if the request fails.
     }
 
     this.cachedFilters = [
@@ -190,29 +196,33 @@ export default class AtsumaruNovels implements Delegate {
   // =========================== Content Details ============================
 
   async getContent(contentId: string): Promise<Content> {
-    const response = await this.client.get(`/api/manga/page?id=${contentId}`);
-    const data = await response.json<AtsumaruMangaPageResponse>();
-    const page = data.mangaPage;
+    return this.cache.cached(`content:${contentId}`, CACHE_TTL.content, async () => {
+      const response = await this.client.get(`/api/manga/page?id=${contentId}`);
+      const data = await response.json<AtsumaruMangaPageResponse>();
+      const page = data.mangaPage;
 
-    if (page.scanlators && Array.isArray(page.scanlators)) {
-      this.scanlatorMapCache.set(
-        contentId,
-        new Map(page.scanlators.map((s) => [s.id, s.name]))
-      );
-    }
+      if (page.scanlators && Array.isArray(page.scanlators)) {
+        this.scanlatorMapCache.set(
+          contentId,
+          new Map(page.scanlators.map((s) => [s.id, s.name]))
+        );
+      }
 
-    return toContent(page, contentId);
+      return toContent(page, contentId);
+    });
   }
 
   // =============================== Chapters ===============================
 
   async getChapters(contentId: string): Promise<Chapter[]> {
-    const [scanlators, chaptersResponse] = await Promise.all([
-      this.getScanlators(contentId),
-      this.client.get(`/api/manga/allChapters?mangaId=${contentId}`),
-    ]);
-    const data = await chaptersResponse.json<AtsumaruAllChaptersResponse>();
-    return toChapters(data.chapters || [], scanlators, contentId);
+    return this.cache.cached(`chapters:${contentId}`, CACHE_TTL.chapters, async () => {
+      const [scanlators, chaptersResponse] = await Promise.all([
+        this.getScanlators(contentId),
+        this.client.get(`/api/manga/allChapters?mangaId=${contentId}`),
+      ]);
+      const data = await chaptersResponse.json<AtsumaruAllChaptersResponse>();
+      return toChapters(data.chapters || [], scanlators, contentId);
+    });
   }
 
   // ============================= Chapter Text =============================
@@ -247,9 +257,24 @@ export default class AtsumaruNovels implements Delegate {
 
   async onFormSubmitted(_id: string, data: any): Promise<void> {
     await savePreferences(data);
+    this.cache.clearPrefix("feed:");
   }
 
   // =============================== Helpers ===============================
+
+  /** Fetches the filter vocabulary once, shared with settings if needed later. */
+  private async fetchAvailableFilters(): Promise<AtsumaruAvailableFilters | null> {
+    const key = "options:availableFilters";
+    const cached = this.cache.get<AtsumaruAvailableFilters | null>(key);
+    if (cached !== undefined) return cached;
+    try {
+      const response = await this.client.get("/api/explore/availableFilters");
+      return this.cache.set(key, await response.json<AtsumaruAvailableFilters>(), CACHE_TTL.options);
+    } catch {
+      // Keep the static fallback options if the request fails.
+      return null;
+    }
+  }
 
   private async getScanlators(contentId: string): Promise<Map<string, string>> {
     const cached = this.scanlatorMapCache.get(contentId);

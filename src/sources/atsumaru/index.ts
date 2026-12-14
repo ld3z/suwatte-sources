@@ -31,6 +31,7 @@ import {
   TAG_EXCLUSION_THRESHOLD,
   TYPE_OPTIONS,
 } from "./constants";
+import { CACHE_TTL, SourceCache } from "../../shared/cache";
 import { appHeaders, IMAGE_USER_AGENT } from "./fingerprint";
 import { info } from "./info";
 import {
@@ -68,7 +69,7 @@ export default class Atsumaru implements Delegate {
   client = new HttpClient({
     baseUrl: BASE_URL,
     rateLimit: {
-      permits: 2,
+      permits: 6,
       period: 1,
     },
     headers: appHeaders(),
@@ -96,6 +97,8 @@ export default class Atsumaru implements Delegate {
   /** Like the app's `warmed` map: chapter page lists stay fresh for 5 minutes. */
   private pageCache = new Map<string, { fetchedAt: number; pages: ChapterPage[] }>();
   private cachedFilters: SearchFilter[] | null = null;
+  /** Shared cache for feed pages, series details, chapter lists and filter options. */
+  private cache = new SourceCache();
 
   getConfiguration(): SourceConfiguration {
     return {
@@ -131,42 +134,48 @@ export default class Atsumaru implements Delegate {
     const prefs = await loadPreferences();
     const feed = FEEDS.find((f) => f.id === request.key) ?? FEEDS[0];
 
-    const params = [
-      `offset=${(page - 1) * BROWSE_LIMIT}`,
-      `limit=${BROWSE_LIMIT}`,
-      `types=${(prefs.contentTypes ?? DEFAULT_CONTENT_TYPES).join(",")}`,
-      "mediums=Comic",
-      `contentRatings=${allowedContentRatings(prefs.maxContentRating).join(",")}`,
-    ];
-    if (prefs.showAdult) params.push("adult=1");
-    if (feed.timeframe) params.push(`timeframe=${feed.timeframe}`);
-    // The browse endpoint excludes by tag id; site genres are tag-table ids too,
-    // so both preference groups flow through `excludedTags`.
-    const excludedTagIds = new Set([...prefs.excludedGenres, ...prefs.excludedTags]);
-    if (excludedTagIds.size > 0) {
-      params.push(`excludedTags=${[...excludedTagIds].join(",")}`);
-    }
+    return this.cache.cached(
+      `feed:${request.key}:${page}`,
+      CACHE_TTL.feed,
+      async () => {
+        const params = [
+          `offset=${(page - 1) * BROWSE_LIMIT}`,
+          `limit=${BROWSE_LIMIT}`,
+          `types=${(prefs.contentTypes ?? DEFAULT_CONTENT_TYPES).join(",")}`,
+          "mediums=Comic",
+          `contentRatings=${allowedContentRatings(prefs.maxContentRating).join(",")}`,
+        ];
+        if (prefs.showAdult) params.push("adult=1");
+        if (feed.timeframe) params.push(`timeframe=${feed.timeframe}`);
+        // The browse endpoint excludes by tag id; site genres are tag-table ids too,
+        // so both preference groups flow through `excludedTags`.
+        const excludedTagIds = new Set([...prefs.excludedGenres, ...prefs.excludedTags]);
+        if (excludedTagIds.size > 0) {
+          params.push(`excludedTags=${[...excludedTagIds].join(",")}`);
+        }
 
-    const response = await this.client.get(
-      `/api/home2/${feed.endpoint}?${params.join("&")}`
+        const response = await this.client.get(
+          `/api/home2/${feed.endpoint}?${params.join("&")}`
+        );
+        const data = await response.json<AtsumaruBrowseResponse>();
+        const rawItems = data.items || [];
+
+        // Items without a chapter count are kept since they can't be checked.
+        const items = rawItems
+          .filter(
+            (item) =>
+              typeof item.chapterCount !== "number" ||
+              item.chapterCount >= prefs.minChapters
+          )
+          .filter((item) => !matchesHiddenKeyword(item, prefs.hiddenKeywords))
+          .map(toItem);
+
+        return {
+          items,
+          isLastPage: rawItems.length < BROWSE_LIMIT,
+        };
+      }
     );
-    const data = await response.json<AtsumaruBrowseResponse>();
-    const rawItems = data.items || [];
-
-    // Items without a chapter count are kept since they can't be checked.
-    const items = rawItems
-      .filter(
-        (item) =>
-          typeof item.chapterCount !== "number" ||
-          item.chapterCount >= prefs.minChapters
-      )
-      .filter((item) => !matchesHiddenKeyword(item, prefs.hiddenKeywords))
-      .map(toItem);
-
-    return {
-      items,
-      isLastPage: rawItems.length < BROWSE_LIMIT,
-    };
   }
 
   // =============================== Search ===============================
@@ -187,9 +196,8 @@ export default class Atsumaru implements Delegate {
     let statusOptions = STATUS_OPTIONS;
     let tagOptions: LabeledOption[] = [];
 
-    try {
-      const response = await this.client.get("/api/explore/availableFilters");
-      const data = await response.json<AtsumaruAvailableFilters>();
+    const data = await this.fetchAvailableFilters();
+    if (data) {
       genreOptions = toOptions(
         data.genres?.map((g) => ({ id: String(g.id), name: g.name })),
         genreOptions
@@ -197,8 +205,6 @@ export default class Atsumaru implements Delegate {
       typeOptions = toOptions(data.types, typeOptions);
       statusOptions = toOptions(data.statuses, statusOptions);
       tagOptions = toTagOptions(data.tags ?? []);
-    } catch {
-      // Keep the static fallback options if the request fails.
     }
 
     this.cachedFilters = [
@@ -253,32 +259,36 @@ export default class Atsumaru implements Delegate {
   // =========================== Content Details ============================
 
   async getContent(contentId: string): Promise<Content> {
-    const [response, mangaInfo] = await Promise.all([
-      this.client.get(`/api/manga/page?id=${contentId}`),
-      this.getMangaInfo(contentId),
-    ]);
-    const data = await response.json<AtsumaruMangaPageResponse>();
-    const page = data.mangaPage;
+    return this.cache.cached(`content:${contentId}`, CACHE_TTL.content, async () => {
+      const [response, mangaInfo] = await Promise.all([
+        this.client.get(`/api/manga/page?id=${contentId}`),
+        this.getMangaInfo(contentId),
+      ]);
+      const data = await response.json<AtsumaruMangaPageResponse>();
+      const page = data.mangaPage;
 
-    if (page.scanlators && Array.isArray(page.scanlators)) {
-      this.scanlatorMapCache.set(
-        contentId,
-        new Map(page.scanlators.map((s) => [s.id, s.name]))
-      );
-    }
+      if (page.scanlators && Array.isArray(page.scanlators)) {
+        this.scanlatorMapCache.set(
+          contentId,
+          new Map(page.scanlators.map((s) => [s.id, s.name]))
+        );
+      }
 
-    return toContent(page, contentId, prefersStrip(mangaInfo));
+      return toContent(page, contentId, prefersStrip(mangaInfo));
+    });
   }
 
   // =============================== Chapters ===============================
 
   async getChapters(contentId: string): Promise<Chapter[]> {
-    const [scanlators, chaptersResponse] = await Promise.all([
-      this.getScanlators(contentId),
-      this.client.get(`/api/manga/allChapters?mangaId=${contentId}`),
-    ]);
-    const data = await chaptersResponse.json<AtsumaruAllChaptersResponse>();
-    return toChapters(data.chapters || [], scanlators, contentId);
+    return this.cache.cached(`chapters:${contentId}`, CACHE_TTL.chapters, async () => {
+      const [scanlators, chaptersResponse] = await Promise.all([
+        this.getScanlators(contentId),
+        this.client.get(`/api/manga/allChapters?mangaId=${contentId}`),
+      ]);
+      const data = await chaptersResponse.json<AtsumaruAllChaptersResponse>();
+      return toChapters(data.chapters || [], scanlators, contentId);
+    });
   }
 
   async getChapterPages(
@@ -316,20 +326,32 @@ export default class Atsumaru implements Delegate {
 
   async onFormSubmitted(_id: string, data: any): Promise<void> {
     await savePreferences(data);
+    // Feed pages embed the preferences; drop them so the next load uses the new settings.
+    this.cache.clearPrefix("feed:");
   }
 
   // =============================== Helpers ===============================
 
-  /** Tag options for the Excluded Tags control, or null so the control is omitted. */
-  private async fetchTagOptions(): Promise<LabeledOption[] | null> {
+  /** Fetches the filter vocabulary once; shared by search filters and settings. */
+  private async fetchAvailableFilters(): Promise<AtsumaruAvailableFilters | null> {
+    const key = "options:availableFilters";
+    const cached = this.cache.get<AtsumaruAvailableFilters | null>(key);
+    if (cached !== undefined) return cached;
     try {
       const response = await this.client.get("/api/explore/availableFilters");
-      const data = await response.json<AtsumaruAvailableFilters>();
-      const tagOptions = toTagOptions(data.tags ?? []);
-      return tagOptions.length > 0 ? tagOptions : null;
+      return this.cache.set(key, await response.json<AtsumaruAvailableFilters>(), CACHE_TTL.options);
     } catch {
+      // Keep the static fallback options if the request fails.
       return null;
     }
+  }
+
+  /** Tag options for the Excluded Tags control, or null so the control is omitted. */
+  private async fetchTagOptions(): Promise<LabeledOption[] | null> {
+    const data = await this.fetchAvailableFilters();
+    if (!data) return null;
+    const tagOptions = toTagOptions(data.tags ?? []);
+    return tagOptions.length > 0 ? tagOptions : null;
   }
 
   /** `moe.atsu.reader.AtsuSource.info()` equivalent, cached per content id. */

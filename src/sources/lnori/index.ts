@@ -22,6 +22,7 @@ import {
   UIForm,
 } from "@suwatte/toolchain";
 
+import { CACHE_TTL, SourceCache } from "../../shared/cache";
 import {
   BASE_URL,
   FEED_SEASONAL,
@@ -57,7 +58,7 @@ export default class LNORI implements Delegate {
     baseUrl: BASE_URL,
     cloudflareResolutionURL: BASE_URL,
     rateLimit: {
-      permits: 2,
+      permits: 6,
       period: 1,
     },
     headers: {
@@ -66,6 +67,8 @@ export default class LNORI implements Delegate {
   });
 
   private library: { entries: LibraryEntry[]; fetchedAt: number } | null = null;
+  /** Cached HTML by path; `/series/{id}` is shared by content and chapters. */
+  private cache = new SourceCache();
 
   getConfiguration(): SourceConfiguration {
     return {
@@ -83,7 +86,13 @@ export default class LNORI implements Delegate {
     }));
 
     try {
-      const seasonal = parseSeasonal(await this.fetchHtml("/"));
+      // Warm the catalog while the seasonal feed is fetched: search and filter
+      // options are then served from the local library with no extra round-trip.
+      const [seasonalHtml] = await Promise.all([
+        this.fetchHtml("/"),
+        this.getLibrary().catch(() => []),
+      ]);
+      const seasonal = parseSeasonal(seasonalHtml);
       if (seasonal && seasonal.items.length > 0) {
         feeds.unshift({
           id: FEED_SEASONAL,
@@ -220,7 +229,9 @@ export default class LNORI implements Delegate {
   }
 
   private async fetchHtml(path: string): Promise<string> {
-    const response = await this.client.get(path);
-    return response.text();
+    return this.cache.cached(`html:${path}`, CACHE_TTL.content, async () => {
+      const response = await this.client.get(path);
+      return response.text();
+    });
   }
 }

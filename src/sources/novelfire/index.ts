@@ -42,6 +42,7 @@ import {
   parseScriptRedirect,
 } from "./parsers";
 import { buildSearchPath, searchResultsScope } from "./search";
+import { CACHE_TTL, SourceCache } from "../../shared/cache";
 import { wait } from "./utils";
 
 const MAX_RATE_LIMIT_RETRIES = 2;
@@ -61,6 +62,9 @@ export default class NovelFire implements Delegate {
       Referer: `${BASE_URL}/`,
     },
   });
+
+  /** Cached HTML by path; series pages are reused by deep links and details. */
+  private cache = new SourceCache();
 
   getConfiguration(): SourceConfiguration {
     return {
@@ -197,9 +201,15 @@ export default class NovelFire implements Delegate {
 
   /** Fetches a page, retrying when Cloudflare rate limits (about 27 requests per 10 seconds). */
   private async fetchHtml(path: string, attempt = 0): Promise<string> {
+    if (attempt === 0) {
+      const cached = this.cache.get<string>(`html:${path}`);
+      if (cached !== undefined) return cached;
+    }
     try {
       const response = await this.client.get(path);
-      return await response.text();
+      const text = await response.text();
+      this.cache.set(`html:${path}`, text, CACHE_TTL.content);
+      return text;
     } catch (error) {
       const response = (error as any)?.response;
       if (response?.status !== 429 || attempt >= MAX_RATE_LIMIT_RETRIES) throw error;

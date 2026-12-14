@@ -102,6 +102,8 @@ import {
   TitleNodeResponse,
 } from "./types";
 
+import { CACHE_TTL, SourceCache } from "../../shared/cache";
+
 export default class XComic implements Delegate {
   static info: SourceInfo = info;
   static variants: SourceVariant[] = variants;
@@ -111,6 +113,8 @@ export default class XComic implements Delegate {
   private languages: string[];
   /** Cursor (`before`) that opens the next page of a cursor feed. */
   private cursors = new Map<string, number>();
+  /** Caches series details and cursor-feed pages so deep links and paging reuse work. */
+  private cache = new SourceCache();
 
   constructor(args?: Record<string, unknown>) {
     const language = args?.language;
@@ -126,7 +130,7 @@ export default class XComic implements Delegate {
       cloudflareResolutionURL: origin,
       timeout: 30_000,
       retries: 2,
-      rateLimit: { permits: 3, period: 1 },
+      rateLimit: { permits: 6, period: 1 },
       headers: {
         Accept: "application/json",
         "Content-Type": "application/json",
@@ -155,6 +159,9 @@ export default class XComic implements Delegate {
 
   async onFormSubmitted(_id: string, data: Record<string, unknown>): Promise<void> {
     await savePreferences(data);
+    // Preferences can change the mirror, ratings and dedupe rules.
+    this.cache.clear();
+    this.cursors.clear();
   }
 
   // =============================== Home Page ===============================
@@ -274,22 +281,28 @@ export default class XComic implements Delegate {
 
   async getContent(contentId: string): Promise<Content> {
     const session = await this.session();
-    const data = await query<ComicNodeResponse>(
-      this.client,
-      COMIC_QUERY,
-      { id: contentId },
-      session.language
-    );
-    const comic = data.get_comicNode?.data;
-    if (!comic) throw new Error(`xComic has no edition with id ${contentId}.`);
+    return this.cache.cached(
+      `content:${session.origin}:${session.language}:${contentId}`,
+      CACHE_TTL.content,
+      async () => {
+        const data = await query<ComicNodeResponse>(
+          this.client,
+          COMIC_QUERY,
+          { id: contentId },
+          session.language
+        );
+        const comic = data.get_comicNode?.data;
+        if (!comic) throw new Error(`xComic has no edition with id ${contentId}.`);
 
-    const showTeam = session.prefs.showTeam && !session.prefs.mergeEditions;
-    const content = toContent(comic, session.origin, showTeam);
-    const redirected = comic.work?.data;
-    if (redirected?.isMerged && redirected.mergedTo && redirected.mergedTo !== comic.titleId) {
-      content.endpoints = await this.trackers(redirected.mergedTo, session.language);
-    }
-    return content;
+        const showTeam = session.prefs.showTeam && !session.prefs.mergeEditions;
+        const content = toContent(comic, session.origin, showTeam);
+        const redirected = comic.work?.data;
+        if (redirected?.isMerged && redirected.mergedTo && redirected.mergedTo !== comic.titleId) {
+          content.endpoints = await this.trackers(redirected.mergedTo, session.language);
+        }
+        return content;
+      }
+    );
   }
 
   async getChapters(contentId: string): Promise<Chapter[]> {
@@ -406,6 +419,17 @@ export default class XComic implements Delegate {
     session: { origin: string; prefs: Preferences; ratings: string[]; language: string; languages: string[] },
     page: number
   ): Promise<PagedItemList> {
+    return this.cache.cached(
+      `cursorpage:latest:${session.origin}:${session.language}:${page}`,
+      CACHE_TTL.feed,
+      () => this.latestPageUncached(session, page)
+    );
+  }
+
+  private async latestPageUncached(
+    session: { origin: string; prefs: Preferences; ratings: string[]; language: string; languages: string[] },
+    page: number
+  ): Promise<PagedItemList> {
     const before = page > 1 ? this.cursors.get(this.cursorKey("latest", page)) : undefined;
     const data = await query<LatestUploadsResponse>(
       this.client,
@@ -446,6 +470,17 @@ export default class XComic implements Delegate {
   }
 
   private async recentPage(
+    session: { origin: string; prefs: Preferences; ratings: string[]; language: string; languages: string[] },
+    page: number
+  ): Promise<PagedItemList> {
+    return this.cache.cached(
+      `cursorpage:recent:${session.origin}:${session.language}:${page}`,
+      CACHE_TTL.feed,
+      () => this.recentPageUncached(session, page)
+    );
+  }
+
+  private async recentPageUncached(
     session: { origin: string; prefs: Preferences; ratings: string[]; language: string; languages: string[] },
     page: number
   ): Promise<PagedItemList> {

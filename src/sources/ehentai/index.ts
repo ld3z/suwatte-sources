@@ -25,6 +25,7 @@ import {
   UIForm,
 } from "@suwatte/toolchain";
 
+import { CACHE_TTL, SourceCache, stableKey } from "../../shared/cache";
 import {
   // ACCOUNT_FEEDS,
   ALL_LANGUAGES,
@@ -120,6 +121,8 @@ export default class EHentai implements Delegate {
   });
 
   private readonly language: string;
+  /** Whole listing pages, so revisiting a page never re-walks its cursor chain. */
+  private listingCache = new SourceCache();
   private nextCursors = new Map<string, string>();
   private galleryCache = new Map<
     string,
@@ -457,6 +460,7 @@ export default class EHentai implements Delegate {
     data: Record<string, unknown>
   ): Promise<void> {
     await savePreferences(data ?? {});
+    this.listingCache.clear();
     this.galleryCache.clear();
     this.nextCursors.clear();
     this.resolvedPages.clear();
@@ -572,6 +576,18 @@ export default class EHentai implements Delegate {
   // =============================== Helpers ===============================
 
   private async fetchCursorListing(
+    options: SearchOptions,
+    page: number,
+    prefs: Preferences
+  ): Promise<PagedItemList> {
+    const baseUrl = baseUrlFor(prefs);
+    const key = `listing:${baseUrl}:${stableKey(options)}:${page}:${stableKey(prefs)}`;
+    return this.listingCache.cached(key, CACHE_TTL.feed, () =>
+      this.fetchCursorListingUncached(options, page, prefs)
+    );
+  }
+
+  private async fetchCursorListingUncached(
     options: SearchOptions,
     page: number,
     prefs: Preferences

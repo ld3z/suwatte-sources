@@ -22,6 +22,7 @@ import {
   UIForm,
 } from "@suwatte/toolchain";
 
+import { CACHE_TTL, SourceCache, stableKey } from "../../shared/cache";
 import {
   ALL_LANGUAGES,
   BASE_URL,
@@ -91,6 +92,8 @@ export default class IMHentai implements Delegate {
     string,
     { detail: ParsedGalleryDetail; fetchedAt: number }
   >();
+  /** Listing/search results by route + preferences. */
+  private listingCache = new SourceCache();
 
   constructor(args?: Record<string, unknown>) {
     const language = args?.language;
@@ -275,11 +278,22 @@ export default class IMHentai implements Delegate {
     data: Record<string, unknown>
   ): Promise<void> {
     await savePreferences(data ?? {});
+    this.listingCache.clear();
   }
 
   // =============================== Helpers ===============================
 
   private async executeRoute(
+    route: SearchRoute,
+    prefs: Preferences
+  ): Promise<PagedItemList> {
+    const key = `listing:${stableKey(route)}:${stableKey(prefs)}`;
+    return this.listingCache.cached(key, CACHE_TTL.feed, () =>
+      this.executeRouteUncached(route, prefs)
+    );
+  }
+
+  private async executeRouteUncached(
     route: SearchRoute,
     prefs: Preferences
   ): Promise<PagedItemList> {

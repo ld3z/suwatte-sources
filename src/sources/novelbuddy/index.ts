@@ -21,6 +21,7 @@ import {
   ToggleFilter,
 } from "@suwatte/toolchain";
 
+import { CACHE_TTL, SourceCache } from "../../shared/cache";
 import {
   API_URL,
   BASE_URL,
@@ -55,7 +56,7 @@ export default class NovelBuddy implements Delegate {
   client = new HttpClient({
     baseUrl: API_URL,
     rateLimit: {
-      permits: 3,
+      permits: 6,
       period: 1,
     },
     headers: {
@@ -194,9 +195,14 @@ export default class NovelBuddy implements Delegate {
     return details.title;
   }
 
+  /** Cached by path: title details are reused by content, chapters and deep links. */
+  private cache = new SourceCache();
+
   private async fetchData<T>(path: string): Promise<T> {
-    const response = await this.client.get(path);
-    const payload = await response.json<NovelBuddyResponse<T>>();
-    return payload.data;
+    return this.cache.cached(`json:${path}`, CACHE_TTL.content, async () => {
+      const response = await this.client.get(path);
+      const payload = await response.json<NovelBuddyResponse<T>>();
+      return payload.data;
+    });
   }
 }

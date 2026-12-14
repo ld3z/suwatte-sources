@@ -18,6 +18,7 @@ import {
   SourceInfo,
 } from "@suwatte/toolchain";
 
+import { CACHE_TTL, SourceCache } from "../../shared/cache";
 import { BASE_URL, CLASS_OPTIONS, FEEDS, SORT_OPTIONS } from "./constants";
 import { info } from "./info";
 import {
@@ -42,7 +43,7 @@ export default class Dynasty implements Delegate {
   client = new HttpClient({
     baseUrl: BASE_URL,
     rateLimit: {
-      permits: 2,
+      permits: 6,
       period: 1,
     },
     headers: {
@@ -52,6 +53,9 @@ export default class Dynasty implements Delegate {
       "Accept-Language": "en-US,en;q=0.8",
     },
   });
+
+  /** Every page is fetched through here, so one entry serves content, chapters and covers. */
+  private htmlCache = new SourceCache();
 
   getConfiguration(): SourceConfiguration {
     return {
@@ -201,7 +205,9 @@ export default class Dynasty implements Delegate {
   }
 
   private async fetchHtml(path: string): Promise<string> {
-    const response = await this.client.get(path);
-    return response.text();
+    return this.htmlCache.cached(`html:${path}`, CACHE_TTL.content, async () => {
+      const response = await this.client.get(path);
+      return response.text();
+    });
   }
 }

@@ -20,6 +20,7 @@ import {
   SourceInfo,
 } from "@suwatte/toolchain";
 
+import { CACHE_TTL, SourceCache } from "../../shared/cache";
 import {
   API_URL,
   BASE_URL,
@@ -90,6 +91,7 @@ export default class LunarX implements Delegate {
   });
 
   private cachedFilters: SearchFilter[] | null = null;
+  private cache = new SourceCache();
 
   getConfiguration(): SourceConfiguration {
     return {
@@ -285,7 +287,8 @@ export default class LunarX implements Delegate {
       if (attempt > 0) await wait(SERVER_ERROR_RETRY_DELAY_MS * attempt);
       try {
         const data = await this.getJson<ProviderChapterResponse>(
-          `/api/novels?slug=${encodeURIComponent(contentId)}&chapter=${encodeURIComponent(num)}`
+          `/api/novels?slug=${encodeURIComponent(contentId)}&chapter=${encodeURIComponent(num)}`,
+          true
         );
         const chapter = data.chapter;
         const body =
@@ -319,16 +322,21 @@ export default class LunarX implements Delegate {
 
   // =============================== Helpers ===============================
 
-  private async getJson<T>(path: string): Promise<T> {
-    const response = await this.client.get(path);
-    // HttpClient resolves non-2xx responses, so surface them as errors for the
-    // callers' existing retry/fallback handling instead of parsing error JSON.
-    if (!response.ok) {
-      throw Object.assign(new Error(`Lunar API request failed (${response.status})`), {
-        response,
-      });
-    }
-    return response.json<T>();
+  private async getJson<T>(path: string, fresh = false): Promise<T> {
+    const load = async (): Promise<T> => {
+      const response = await this.client.get(path);
+      // HttpClient resolves non-2xx responses, so surface them as errors for the
+      // callers' existing retry/fallback handling instead of parsing error JSON.
+      if (!response.ok) {
+        throw Object.assign(new Error(`Lunar API request failed (${response.status})`), {
+          response,
+        });
+      }
+      return response.json<T>();
+    };
+    // Chapter text retries need a real request each time; everything else is
+    // safe to reuse briefly (details, volumes, chapter titles, listings).
+    return fresh ? load() : this.cache.cached(`json:${path}`, CACHE_TTL.content, load);
   }
 
   private async fetchDbNovel(slug: string): Promise<DbNovel | null> {

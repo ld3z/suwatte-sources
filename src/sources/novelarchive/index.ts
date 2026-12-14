@@ -20,6 +20,7 @@ import {
   SourceInfo,
 } from "@suwatte/toolchain";
 
+import { CACHE_TTL, SourceCache } from "../../shared/cache";
 import {
   BASE_URL,
   FEEDS,
@@ -55,7 +56,7 @@ export default class NovelArchive implements Delegate {
     baseUrl: `${BASE_URL}/api`,
     cloudflareResolutionURL: BASE_URL,
     rateLimit: {
-      permits: 3,
+      permits: 6,
       period: 1,
     },
     headers: {
@@ -65,6 +66,8 @@ export default class NovelArchive implements Delegate {
   });
 
   private cachedFilters: SearchFilter[] | null = null;
+  /** Caches every JSON response by path, deduping novel/details/feed requests. */
+  private cache = new SourceCache();
 
   getConfiguration(): SourceConfiguration {
     return {
@@ -217,7 +220,9 @@ export default class NovelArchive implements Delegate {
   }
 
   private async fetchJson<T>(path: string): Promise<T> {
-    const response = await this.client.get(path);
-    return response.json<T>();
+    return this.cache.cached(`json:${path}`, CACHE_TTL.content, async () => {
+      const response = await this.client.get(path);
+      return response.json<T>();
+    });
   }
 }

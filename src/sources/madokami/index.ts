@@ -17,6 +17,7 @@ import {
   UIForm,
 } from "@suwatte/toolchain";
 
+import { CACHE_TTL, SourceCache } from "../../shared/cache";
 import { BASE_URL, FEED_RECENT, LOGGED_OUT_MESSAGE, PAGE_SIZE } from "./constants";
 import { info } from "./info";
 import {
@@ -45,6 +46,10 @@ export default class Madokami implements Delegate {
 
   client = new HttpClient({
     baseUrl: BASE_URL,
+    rateLimit: {
+      permits: 6,
+      period: 1,
+    },
     headers: {
       Referer: `${BASE_URL}/`,
     },
@@ -54,6 +59,8 @@ export default class Madokami implements Delegate {
 
   /** `undefined` until loaded from the secure store; `null` when signed out. */
   private authHeader: string | null | undefined;
+  /** Cached HTML by path; covers and details share the same series page. */
+  private cache = new SourceCache();
 
   constructor() {
     this.client.interceptors.request.use(async (request) => {
@@ -168,11 +175,13 @@ export default class Madokami implements Delegate {
 
     await saveCredentials(credentials);
     this.authHeader = authHeader;
+    this.cache.clear();
   }
 
   async clearAuthentication(): Promise<void> {
     await clearCredentials();
     this.authHeader = null;
+    this.cache.clear();
   }
 
   // =============================== Helpers ===============================
@@ -187,9 +196,14 @@ export default class Madokami implements Delegate {
     return this.authHeader;
   }
 
-  private async fetchHtml(path: string): Promise<string> {
-    const response = await this.client.get(path);
-    return response.text();
+  private async fetchHtml(
+    path: string,
+    config?: { retries?: { count: number; delay: number } }
+  ): Promise<string> {
+    return this.cache.cached(`html:${path}`, CACHE_TTL.content, async () => {
+      const response = await this.client.get(path, config);
+      return response.text();
+    });
   }
 
   /**
@@ -216,10 +230,11 @@ export default class Madokami implements Delegate {
 
   private async fetchCover(contentId: string): Promise<string | undefined> {
     try {
-      const response = await this.client.get(detailsPath(contentId), {
+      // Uses the same cached HTML as getContent, so a detail page is fetched once.
+      const html = await this.fetchHtml(detailsPath(contentId), {
         retries: { count: 2, delay: 1000 },
       });
-      return parseCover(await response.text());
+      return parseCover(html);
     } catch {
       return undefined;
     }

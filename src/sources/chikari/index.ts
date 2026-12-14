@@ -28,7 +28,9 @@ import {
   SORT_OPTIONS,
   STATUS_OPTIONS,
   TYPE_OPTIONS,
+  FeedDefinition,
 } from "./constants";
+import { CACHE_TTL, SourceCache } from "../../shared/cache";
 import { info } from "./info";
 import {
   parseChapterId,
@@ -38,7 +40,12 @@ import {
   toContent,
 } from "./parsers";
 import { buildListPath, buildSearchPath, parseListResponse } from "./search";
-import { buildSettingsForm, loadPreferences, savePreferences } from "./settings";
+import {
+  buildSettingsForm,
+  loadPreferences,
+  Preferences,
+  savePreferences,
+} from "./settings";
 import {
   ChikariChapterListResponse,
   ChikariChapterRead,
@@ -55,7 +62,7 @@ export default class Chikari implements Delegate {
   client = new HttpClient({
     baseUrl: BASE_URL,
     rateLimit: {
-      permits: 3,
+      permits: 8,
       period: 1,
     },
     headers: {
@@ -65,6 +72,7 @@ export default class Chikari implements Delegate {
   });
 
   private cachedFilters: SearchFilter[] | null = null;
+  private cache = new SourceCache();
 
   getConfiguration(): SourceConfiguration {
     return {
@@ -75,6 +83,16 @@ export default class Chikari implements Delegate {
   // =============================== Home Page ===============================
 
   async getHomePage(): Promise<HomePage> {
+    // Fetch every feed's first page at once so the app can render them all
+    // immediately instead of waiting for a round-trip per feed. Failures are
+    // ignored here; getItemList will simply fetch that feed on demand.
+    const prefs = await loadPreferences();
+    await Promise.allSettled([
+      ...FEEDS.map((feed) => this.loadFeed(feed, 1, prefs)),
+      // Warm the filter vocabulary too, so opening search is instant.
+      this.getFilterOptions(),
+    ]);
+
     return {
       feeds: FEEDS.map((feed) => ({
         id: feed.id,
@@ -92,8 +110,24 @@ export default class Chikari implements Delegate {
     request: ItemListRequest,
     page: number
   ): Promise<PagedItemList> {
+    const key = `feed:${request.key}:${page}`;
+    const cached = this.cache.get<PagedItemList>(key);
+    if (cached) return cached;
+
     const prefs = await loadPreferences();
     const feed = FEEDS.find((f) => f.id === request.key) ?? FEEDS[0];
+    return this.loadFeed(feed, page, prefs);
+  }
+
+  private async loadFeed(
+    feed: FeedDefinition,
+    page: number,
+    prefs: Preferences
+  ): Promise<PagedItemList> {
+    const key = `feed:${feed.id}:${page}`;
+    const cached = this.cache.get<PagedItemList>(key);
+    if (cached) return cached;
+
     const path = buildListPath(
       {
         sort: feed.sort,
@@ -103,7 +137,11 @@ export default class Chikari implements Delegate {
       prefs
     );
     const response = await this.client.get(path);
-    return parseListResponse(await response.json<ChikariSeriesListResponse>(), page);
+    const list = parseListResponse(
+      await response.json<ChikariSeriesListResponse>(),
+      page
+    );
+    return this.cache.set(key, list, CACHE_TTL.feed);
   }
 
   // =============================== Search ===============================
@@ -120,16 +158,7 @@ export default class Chikari implements Delegate {
       return this.cachedFilters;
     }
 
-    const [genreOptions, tagOptions] = await Promise.all([
-      this.fetchOptions<ChikariGenre>("/api/genres", (g) => ({
-        id: g.slug,
-        title: g.name,
-      })),
-      this.fetchOptions<ChikariTag>("/api/tags", (t) => ({
-        id: String(t.id),
-        title: t.name,
-      })),
-    ]);
+    const { genres: genreOptions, tags: tagOptions } = await this.getFilterOptions();
 
     const filters = [
       SearchFilter("types", "Type", SelectFilter(TYPE_OPTIONS, false)),
@@ -178,14 +207,23 @@ export default class Chikari implements Delegate {
   // =========================== Content Details ============================
 
   async getContent(contentId: string): Promise<Content> {
+    const key = `content:${contentId}`;
+    const cached = this.cache.get<Content>(key);
+    if (cached) return cached;
+
     const response = await this.client.get(`/api/series/${contentId}`);
-    return toContent(await response.json<ChikariSeries>());
+    const content = toContent(await response.json<ChikariSeries>());
+    return this.cache.set(key, content, CACHE_TTL.content);
   }
 
   // =============================== Chapters ===============================
 
   /** Chapter lists are paginated (200 per page), so all pages are fetched and merged. */
   async getChapters(contentId: string): Promise<Chapter[]> {
+    const key = `chapters:${contentId}`;
+    const cached = this.cache.get<Chapter[]>(key);
+    if (cached) return cached;
+
     const fetchPage = async (offset: number) => {
       const response = await this.client.get(
         `/api/series/${contentId}/chapters?limit=${CHAPTER_PAGE_LIMIT}&offset=${offset}`
@@ -206,7 +244,8 @@ export default class Chikari implements Delegate {
     );
 
     const rawChapters = [first, ...rest].flatMap((p) => p.items ?? []);
-    return toChapters(rawChapters, contentId);
+    const chapters = toChapters(rawChapters, contentId);
+    return this.cache.set(key, chapters, CACHE_TTL.chapters);
   }
 
   async getChapterPages(
@@ -230,32 +269,56 @@ export default class Chikari implements Delegate {
   // =============================== Settings ===============================
 
   async getSettingsPage(): Promise<UIForm> {
-    const [prefs, tagOptions] = await Promise.all([
+    const [prefs, options] = await Promise.all([
       loadPreferences(),
       // Live tag vocabulary for the Excluded Tags control, like the website's own UI.
+      this.getFilterOptions(),
+    ]);
+    return buildSettingsForm(prefs, options.tags);
+  }
+
+  async onFormSubmitted(_id: string, data: any): Promise<void> {
+    await savePreferences(data);
+    // Browse feeds embed the content preferences; drop them so the next
+    // request reflects the new settings instead of a stale cached page.
+    this.cache.clearPrefix("feed:");
+  }
+
+  // =============================== Helpers ===============================
+
+  /** Genre/tag vocabularies, fetched once and shared by search and settings. */
+  private async getFilterOptions(): Promise<{
+    genres: LabeledOption[] | null;
+    tags: LabeledOption[] | null;
+  }> {
+    const [genres, tags] = await Promise.all([
+      this.fetchOptions<ChikariGenre>("/api/genres", (g) => ({
+        id: g.slug,
+        title: g.name,
+      })),
       this.fetchOptions<ChikariTag>("/api/tags", (t) => ({
         id: String(t.id),
         title: t.name,
       })),
     ]);
-    return buildSettingsForm(prefs, tagOptions);
+    return { genres, tags };
   }
-
-  async onFormSubmitted(_id: string, data: any): Promise<void> {
-    await savePreferences(data);
-  }
-
-  // =============================== Helpers ===============================
 
   /** Fetches filter options, or returns null so a static fallback can be used. */
   private async fetchOptions<T>(
     path: string,
     toOption: (entry: T) => LabeledOption
   ): Promise<LabeledOption[] | null> {
+    const key = `options:${path}`;
+    const cached = this.cache.get<LabeledOption[] | null>(key);
+    if (cached !== undefined) return cached;
+
     try {
       const response = await this.client.get(path);
       const entries = await response.json<T[]>();
-      return Array.isArray(entries) && entries.length > 0 ? entries.map(toOption) : null;
+      const options =
+        Array.isArray(entries) && entries.length > 0 ? entries.map(toOption) : null;
+      return this.cache.set(key, options, CACHE_TTL.options);
     } catch {
       return null;
     }

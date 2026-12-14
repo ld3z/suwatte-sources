@@ -285,20 +285,24 @@ export default class Toonkotsu implements Delegate {
           await this.getJson<PagedResponse>("/api/home/popular", { period: feed.source.period })
         );
       } else if (feed.source.kind === "top") {
+        const metric = feed.source.metric;
         const first = await this.getJson<PagedResponse>("/api/top", {
-          kind: feed.source.metric,
+          kind: metric,
           page: 0,
         });
         responses.push(first);
         const pages = Math.max(1, first.pages ?? 1);
-        for (let apiPage = 1; apiPage < pages; apiPage++) {
-          const next = await this.getJson<PagedResponse>("/api/top", {
-            kind: feed.source.metric,
-            page: apiPage,
-          });
-          if (!next.items?.length) break;
-          responses.push(next);
-        }
+        // The first response tells us how many pages exist, so the rest can be
+        // fetched together instead of waiting on each other.
+        const rest = await Promise.all(
+          Array.from({ length: pages - 1 }, (_, i) =>
+            this.getJson<PagedResponse>("/api/top", {
+              kind: metric,
+              page: i + 1,
+            })
+          )
+        );
+        responses.push(...rest.filter((page) => page.items?.length));
       }
 
       const seen = new Set<string>();

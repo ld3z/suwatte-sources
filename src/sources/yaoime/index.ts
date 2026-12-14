@@ -29,6 +29,7 @@ import {
   TYPE_OPTIONS,
   USER_AGENT,
 } from "./constants";
+import { CACHE_TTL, SourceCache } from "../../shared/cache";
 import { decryptPageList } from "./crypto";
 import { info } from "./info";
 import {
@@ -51,7 +52,7 @@ export default class YaoiMe implements Delegate {
     baseUrl: BASE_URL,
     cloudflareResolutionURL: BASE_URL,
     rateLimit: {
-      permits: 2,
+      permits: 6,
       period: 1,
     },
     headers: {
@@ -65,6 +66,8 @@ export default class YaoiMe implements Delegate {
   });
 
   private sealKey?: { build?: string; key: string };
+  /** Cached HTML by path; `/series/{id}` is shared by content and chapters. */
+  private cache = new SourceCache();
 
   getConfiguration(): SourceConfiguration {
     return {
@@ -182,8 +185,10 @@ export default class YaoiMe implements Delegate {
   // =============================== Helpers ===============================
 
   private async fetchHtml(path: string): Promise<string> {
-    const response = await this.client.get(path);
-    return response.text();
+    return this.cache.cached(`html:${path}`, CACHE_TTL.content, async () => {
+      const response = await this.client.get(path);
+      return response.text();
+    });
   }
 
   /** Follows a `/chapter/{seriesId}/{chapterId}` link back to its canonical title. */
@@ -214,15 +219,21 @@ export default class YaoiMe implements Delegate {
     if (!refresh && reader.build && this.sealKey?.build === reader.build) {
       return this.sealKey.key;
     }
-    for (const path of reader.scripts) {
-      try {
-        const key = parseSealKey(await this.fetchHtml(path));
-        if (key) {
-          this.sealKey = { build: reader.build, key };
-          return key;
+    // Reader scripts are independent; probing them together avoids one
+    // round-trip per script when the key lives in the last one.
+    const keys = await Promise.all(
+      reader.scripts.map(async (path) => {
+        try {
+          return parseSealKey(await this.fetchHtml(path));
+        } catch {
+          return undefined;
         }
-      } catch {
-        // Try the next reader script.
+      })
+    );
+    for (const key of keys) {
+      if (key) {
+        this.sealKey = { build: reader.build, key };
+        return key;
       }
     }
     throw new Error("The site's reader script no longer carries a page-list key.");

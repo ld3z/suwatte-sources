@@ -21,6 +21,7 @@ import {
   UIForm,
 } from "@suwatte/toolchain";
 
+import { CACHE_TTL, SourceCache, stableKey } from "../../shared/cache";
 import { graphql } from "./api";
 import {
   ADULT_GENRE_SLUGS,
@@ -96,6 +97,7 @@ export default class MangaHub implements Delegate {
 
   private mangaCache = new Map<string, { at: number; promise: Promise<MangaDetail | null> }>();
   private genresPromise?: Promise<Genre[]>;
+  private cache = new SourceCache();
 
   getConfiguration(): SourceConfiguration {
     return {
@@ -120,6 +122,7 @@ export default class MangaHub implements Delegate {
 
   async onFormSubmitted(_id: string, data: Record<string, unknown>): Promise<void> {
     await savePreferences(data);
+    this.cache.clearPrefix("search:");
   }
 
   // =============================== Home Page ===============================
@@ -324,6 +327,26 @@ export default class MangaHub implements Delegate {
     },
     page: number
   ): Promise<PagedItemList> {
+    return this.cache.cached(
+      `search:${stableKey(args)}:${page}`,
+      CACHE_TTL.feed,
+      async () => this.searchUncached(args, page)
+    );
+  }
+
+  private async searchUncached(
+    args: {
+      q?: string;
+      mod: SearchMod;
+      genre?: string;
+      status?: string;
+      hideNSFW?: boolean;
+      hideYaoi?: boolean;
+      alt?: boolean;
+      excludeGenres?: string[];
+    },
+    page: number
+  ): Promise<PagedItemList> {
     if (args.excludeGenres?.length) {
       const excluded = new Set(args.excludeGenres.map((genre) => genre.toLocaleLowerCase()));
       const start = (page - 1) * PAGE_SIZE;
@@ -377,6 +400,17 @@ export default class MangaHub implements Delegate {
 
   /** Builds pages from the start so duplicate titles cannot reappear later. */
   private async searchLatestUpdatesUnique(
+    page: number,
+    prefs: ReturnType<typeof preferenceArgs>
+  ): Promise<PagedItemList> {
+    return this.cache.cached(
+      `search:latestUnique:${stableKey(prefs)}:${page}`,
+      CACHE_TTL.feed,
+      () => this.searchLatestUpdatesUniqueUncached(page, prefs)
+    );
+  }
+
+  private async searchLatestUpdatesUniqueUncached(
     page: number,
     prefs: ReturnType<typeof preferenceArgs>
   ): Promise<PagedItemList> {

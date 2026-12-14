@@ -223,7 +223,8 @@ export default class Nhentai implements Delegate {
     if (deepLinkId && page === 1) {
       try {
         const [gallery, cdn, prefs] = await Promise.all([
-          this.fetchGallery(deepLinkId, false),
+          // Fetch the related-inclusive variant so a subsequent getContent reuses it.
+          this.fetchGallery(deepLinkId, true),
           this.cdnConfig(),
           loadPreferences(),
         ]);

@@ -4,7 +4,7 @@ import { ALL_LANGUAGES, EH_BASE_URL, LANGUAGES, SOURCE_CONFIG } from "./constant
 export const info: SourceInfo = {
   id: "all.ldez.ehentai",
   name: "E-Hentai",
-  version: 1.0,
+  version: 1.1,
   website: EH_BASE_URL,
   languages: LANGUAGES.map((l) => l.code),
   rating: ContentRating.MATURE,

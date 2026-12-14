@@ -21,6 +21,7 @@ import {
   UIForm,
 } from "@suwatte/toolchain";
 
+import { CACHE_TTL, SourceCache } from "../../shared/cache";
 import { MkissaApi } from "./api";
 import {
   API_HASH,
@@ -72,7 +73,7 @@ export default class Mkissa implements Delegate {
 
   client = new HttpClient({
     baseUrl: "https://api.mkissa.net",
-    rateLimit: { permits: 8, period: 1 },
+    rateLimit: { permits: 5, period: 1 },
     headers: {
       Accept: "*/*",
       Origin: BASE_URL,
@@ -85,6 +86,7 @@ export default class Mkissa implements Delegate {
 
   private api = new MkissaApi(this.client);
   private detailCache = new Map<string, { at: number; promise: Promise<Manga | null> }>();
+  private genreCache = new SourceCache();
 
   getConfiguration(): SourceConfiguration {
     return { imageReferer: `${BASE_URL}/` };
@@ -356,21 +358,35 @@ export default class Mkissa implements Delegate {
 
   private async filterItemsByExcludedGenres(items: Item[], genres: string[]): Promise<Item[]> {
     const excluded = new Set(genres.map((genre) => genre.toLocaleLowerCase()));
-    const filtered: Item[] = [];
-    for (let start = 0; start < items.length; start += 5) {
-      const batch = items.slice(start, start + 5);
-      const results = await Promise.all(batch.map(async (item) => {
-        try {
-          const manga = await this.fetchManga(item.id);
-          if (manga?.genres?.some((genre) => excluded.has(genre.toLocaleLowerCase()))) return null;
-        } catch {
-          // Keep the feed result if its detail request fails.
-        }
-        return item;
-      }));
-      filtered.push(...results.filter((item): item is Item => item !== null));
+    const missing = items.filter((item) => this.genreCache.get<string[]>(`genres:${item.id}`) === undefined);
+
+    // Fetch genres in one aliased GraphQL query per batch instead of one detail
+    // request per card, which avoids tripping the site's rate limiter.
+    for (let start = 0; start < missing.length; start += 20) {
+      const batch = missing.slice(start, start + 20);
+      const decls = batch.map((_, i) => `$id${i}:String!`).join(",");
+      const fields = batch.map((_, i) => `m${i}:manga(_id:$id${i}){genres}`).join(" ");
+      const variables = Object.fromEntries(batch.map((item, i) => [`id${i}`, item.id]));
+      try {
+        const data = await this.api.queryRaw<Record<string, { genres?: string[] } | null>>(
+          `query(${decls}){${fields}}`,
+          variables
+        );
+        batch.forEach((item, i) => {
+          const itemGenres = data[`m${i}`]?.genres;
+          if (Array.isArray(itemGenres)) {
+            this.genreCache.set(`genres:${item.id}`, itemGenres, CACHE_TTL.content);
+          }
+        });
+      } catch {
+        // Keep feed items whose genres could not be verified.
+      }
     }
-    return filtered;
+
+    return items.filter((item) => {
+      const itemGenres = this.genreCache.get<string[]>(`genres:${item.id}`);
+      return !itemGenres?.some((genre) => excluded.has(genre.toLocaleLowerCase()));
+    });
   }
 
   private async browse(

@@ -1,6 +1,6 @@
 import { LabeledOption } from "@suwatte/toolchain";
 
-export const BASE_URL = "https://novelfire.net";
+export const BASE_URL = "https://novelphoenix.com";
 
 export const DEFAULT_SORT = "rank-top";
 

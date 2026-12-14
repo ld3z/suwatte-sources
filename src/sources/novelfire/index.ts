@@ -149,14 +149,14 @@ export default class NovelFire implements Delegate {
   // =========================== Content Details ============================
 
   async getContent(contentId: string): Promise<Content> {
-    return parseContent(await this.fetchHtml(`/book/${contentId}`), contentId);
+    return parseContent(await this.fetchHtml(`/novel/${contentId}`), contentId);
   }
 
   // =============================== Chapters ===============================
 
   /** Chapter lists are paginated (100 per page), so all pages are fetched and merged. */
   async getChapters(contentId: string): Promise<Chapter[]> {
-    const chaptersPath = `/book/${contentId}/chapters`;
+    const chaptersPath = `/novel/${contentId}/chapters`;
     const firstPage = await this.fetchHtml(chaptersPath);
     const lastPage = parseLastChapterPage(firstPage);
 
@@ -181,7 +181,7 @@ export default class NovelFire implements Delegate {
     contentId: string,
     chapterId: string
   ): Promise<SourceChapterText> {
-    let html = await this.fetchHtml(`/book/${contentId}/${chapterId}`);
+    let html = await this.fetchHtml(`/novel/${contentId}/${chapterId}`);
     // Chapter pages may bounce to a mirror domain through a script redirect.
     const redirect = parseChapterText(html) ? null : parseScriptRedirect(html);
     if (redirect) html = await this.fetchHtml(redirect);

@@ -95,14 +95,14 @@ function addCommaTerms(
   }
 }
 
-function addHiddenTags(tokens: string[], hiddenTags: string[]): void {
+function addHiddenTags(tokens: string[], hiddenTags: string[] = []): void {
   for (const tag of hiddenTags) {
     const formatted = formatTerm(tag, "tag", true);
     if (formatted && !tokens.includes(formatted)) tokens.push(formatted);
   }
 }
 
-function addShowTags(tokens: string[], showTags: string[]): void {
+function addShowTags(tokens: string[], showTags: string[] = []): void {
   for (const tag of showTags) {
     const colon = tag.indexOf(":");
     const namespace = colon > 0 ? tag.slice(0, colon) : "tag";
@@ -183,7 +183,7 @@ export function buildBrowseRoute(
   page: number,
   prefs?: Preferences
 ): SearchRoute {
-  if (prefs && (prefs.hiddenTags.length > 0 || prefs.showTags.length > 0)) {
+  if (prefs && ((prefs.hiddenTags?.length ?? 0) > 0 || (prefs.showTags?.length ?? 0) > 0)) {
     return buildSearchRoute({ query: "" }, sort, page, prefs);
   }
   return { kind: "get", path: browsePath(sort, page) };

@@ -23,14 +23,14 @@ const TEXT_TAGS = new Set([
   "blockquote", "hr", "ul", "ol", "table", "pre",
 ]);
 
-/** Extracts the novel slug from a `/book/{slug}` URL, ignoring chapter URLs. */
+/** Extracts the novel slug from a `/novel/{slug}` (or legacy `/book/{slug}`) URL, ignoring chapter URLs. */
 export function bookIdFromUrl(url: string | undefined): string | null {
-  const match = url?.match(/\/book\/([^/?#]+)\/?(?:[?#]|$)/);
+  const match = url?.match(/\/(?:novel|book)\/([^/?#]+)\/?(?:[?#]|$)/);
   return match ? match[1] : null;
 }
 
 export function bookUrl(contentId: string): string {
-  return `${BASE_URL}/book/${contentId}`;
+  return `${BASE_URL}/novel/${contentId}`;
 }
 
 // ================================ Listings ================================
@@ -49,7 +49,7 @@ export function parseListing(html: string, scope = "main"): PagedItemList {
     .each((_, el) => {
       const $el = $(el);
       const link = $el
-        .find('a[href*="/book/"]')
+        .find('a[href*="/novel/"], a[href*="/book/"]')
         .toArray()
         .find((a) => bookIdFromUrl($(a).attr("href")));
       const id = bookIdFromUrl(link ? $(link).attr("href") : undefined);
@@ -170,7 +170,7 @@ function parseStatus(status?: string): ContentStatus {
 /** Returns the highest page number linked from a chapter list page's pagination. */
 export function parseLastChapterPage(html: string): number {
   const $ = load(html);
-  const pages = $(".pagination a.page-link")
+  const pages = $('a[href*="page="]')
     .toArray()
     .map((a) => Number($(a).attr("href")?.match(/[?&]page=(\d+)/)?.[1]))
     .filter((n) => !isNaN(n));
@@ -184,7 +184,7 @@ export function parseChapterPage(html: string, contentId: string): Chapter[] {
     .toArray()
     .flatMap((a) => {
       const $a = $(a);
-      const id = $a.attr("href")?.match(/\/book\/[^/]+\/([^/?#]+)/)?.[1];
+      const id = $a.attr("href")?.match(/\/(?:novel|book)\/[^/]+\/([^/?#]+)/)?.[1];
       if (!id) return [];
 
       const number = Number($a.find(".chapter-no").text().trim());

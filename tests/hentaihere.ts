@@ -40,8 +40,14 @@ export async function testHentaiHere(): Promise<void> {
 
   const prefs: Preferences = {
     hiddenTags: ["yaoi", "guro"],
+    customHiddenTags: ["yaoi", "guro"],
+    hiddenTagPresets: [],
+    showTags: [],
+    customShowTags: [],
+    showTagPresets: [],
     excludedTypes: [],
     titleDisplay: "full",
+    imageFormat: "webp",
   };
 
   if (

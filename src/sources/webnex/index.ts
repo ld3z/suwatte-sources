@@ -23,6 +23,7 @@ import {
 import { CACHE_TTL, SourceCache, stableKey } from "../../shared/cache";
 import {
   BASE_URL,
+  CHAPTER_LIST_TTL_MS,
   CHAPTER_PAGE_CONCURRENCY,
   FEEDS,
   HOME_URL,
@@ -82,7 +83,13 @@ export default class Webnex implements Delegate {
   });
 
   private cache = new SourceCache();
-  private inflightSeries = new Map<string, Promise<ParsedSeriesPage>>();
+  /**
+   * One promise per in-flight cache key. `SourceCache` intentionally lets
+   * concurrent callers each run a loader; for this runner that duplicates
+   * network round-trips and HTML parsing when the app asks for the same data
+   * from multiple screens at once.
+   */
+  private inflight = new Map<string, Promise<unknown>>();
 
   getConfiguration(): SourceConfiguration {
     return {
@@ -213,12 +220,12 @@ export default class Webnex implements Delegate {
     const id = this.normalizeSeriesId(contentId);
     const cacheKey = `chapters:${id}:${prefs.chapterMode}:${safeMode}`;
 
-    return this.cache.cached(cacheKey, CACHE_TTL.chapters, async () => {
-      const firstPage = await this.fetchSeriesPage(id, prefs, safeMode);
+    return this.cachedDeduped(cacheKey, CHAPTER_LIST_TTL_MS, async () => {
+      const cookies = preferenceCookies(prefs, safeMode);
+      const firstPage = await this.fetchSeriesPage(id, prefs, safeMode, cookies);
       const allRows: ParsedChapterRow[] = [...firstPage.chapters];
 
       if (firstPage.totalChapterPages > 1) {
-        const cookies = preferenceCookies(prefs, safeMode);
         const remainingPages = Array.from(
           { length: firstPage.totalChapterPages - 1 },
           (_, i) => i + 2
@@ -272,7 +279,7 @@ export default class Webnex implements Delegate {
     chapterId: string
   ): Promise<ChapterPage[]> {
     const slug = extractChapterSlug(chapterId) ?? chapterId.trim();
-    return this.cache.cached(`pages:${slug}`, CACHE_TTL.pages, async () => {
+    return this.cachedDeduped(`pages:${slug}`, CACHE_TTL.pages, async () => {
       const readPath = `/read/${encodeURIComponent(slug)}`;
       const readUrl = `${BASE_URL}${readPath}`;
 
@@ -343,13 +350,42 @@ export default class Webnex implements Delegate {
   ): Promise<void> {
     await savePreferences(data ?? {});
     this.cache.clear();
-    this.inflightSeries.clear();
+    this.inflight.clear();
   }
 
   // =============================== Helpers ===============================
 
   private normalizeSeriesId(raw: string): string {
     return extractSeriesId(raw) ?? raw.trim();
+  }
+
+  /**
+   * Cache-aside with in-flight deduplication. `SourceCache` deliberately allows
+   * concurrent callers to each run a loader; here that would duplicate network
+   * round-trips and HTML parsing when several screens request the same data.
+   */
+  private cachedDeduped<T>(
+    key: string,
+    ttlMs: number,
+    loader: () => Promise<T>
+  ): Promise<T> {
+    const hit = this.cache.get<T>(key);
+    if (hit !== undefined) return Promise.resolve(hit);
+
+    const existing = this.inflight.get(key) as Promise<T> | undefined;
+    if (existing) return existing;
+
+    const promise = (async () => {
+      const value = await loader();
+      return this.cache.set(key, value, ttlMs);
+    })().finally(() => {
+      if (this.inflight.get(key) === promise) {
+        this.inflight.delete(key);
+      }
+    });
+
+    this.inflight.set(key, promise);
+    return promise;
   }
 
   private fetchBrowseList(
@@ -361,7 +397,7 @@ export default class Webnex implements Delegate {
     const cookies = preferenceCookies(prefs, safeMode);
     const cacheKey = `browse:${url}:${stableKey(cookies)}`;
 
-    return this.cache.cached(cacheKey, ttlMs, async () => {
+    return this.cachedDeduped(cacheKey, ttlMs, async () => {
       const response = await this.client.get(url, { cookies });
       const parsed = parseBrowseHtml(await response.text());
       return {
@@ -375,31 +411,17 @@ export default class Webnex implements Delegate {
   private fetchSeriesPage(
     id: string,
     prefs: Preferences,
-    safeMode: boolean
+    safeMode: boolean,
+    cookies = preferenceCookies(prefs, safeMode)
   ): Promise<ParsedSeriesPage> {
-    const cookies = preferenceCookies(prefs, safeMode);
     const cacheKey = `series:${id}:${stableKey(cookies)}`;
 
-    const cached = this.cache.get<ParsedSeriesPage>(cacheKey);
-    if (cached !== undefined) return Promise.resolve(cached);
-
-    const existing = this.inflightSeries.get(cacheKey);
-    if (existing) return existing;
-
-    const promise = (async () => {
+    return this.cachedDeduped(cacheKey, CACHE_TTL.content, async () => {
       const response = await this.client.get(
         `/manga/${encodeURIComponent(id)}`,
         { cookies }
       );
-      const parsed = parseSeriesHtml(await response.text(), id);
-      return this.cache.set(cacheKey, parsed, CACHE_TTL.content);
-    })().finally(() => {
-      if (this.inflightSeries.get(cacheKey) === promise) {
-        this.inflightSeries.delete(cacheKey);
-      }
+      return parseSeriesHtml(await response.text(), id);
     });
-
-    this.inflightSeries.set(cacheKey, promise);
-    return promise;
   }
 }

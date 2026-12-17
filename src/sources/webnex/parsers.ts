@@ -66,6 +66,7 @@ export function loadStreamedHtml(html: string): CheerioAPI {
     /(?:\$RS\("([^"]+)","([^"]+)"\)|\$RC\("([^"]+)","([^"]+)"\))/g;
   const swaps: [string, string][] = [];
   for (const match of html.matchAll(swapPattern)) {
+    // $RC records the ids in the opposite order from $RS.
     const sourceId = match[1] ?? match[4];
     const targetId = match[2] ?? match[3];
     if (sourceId && targetId) swaps.push([sourceId, targetId]);
@@ -77,11 +78,18 @@ export function loadStreamedHtml(html: string): CheerioAPI {
   const $ = load(stripped);
 
   if (swaps.length > 0) {
-    // Index all elements with an `id` once instead of re-scanning the DOM per swap.
+    // Only wrap nodes that a swap actually references. Large SSR pages carry
+    // thousands of id-bearing elements, and wrapping each one with $(el) is
+    // wasted work when only a handful participate in streaming swaps.
+    const wanted = new Set<string>();
+    for (const [sourceId, targetId] of swaps) {
+      wanted.add(sourceId);
+      wanted.add(targetId);
+    }
     const byId = new Map<string, ReturnType<typeof $>>();
     $("[id]").each((_, el) => {
       const id = el.attribs?.id;
-      if (id) byId.set(id, $(el));
+      if (id && wanted.has(id) && !byId.has(id)) byId.set(id, $(el));
     });
 
     for (const [sourceId, targetId] of swaps) {

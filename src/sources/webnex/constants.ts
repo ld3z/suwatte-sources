@@ -238,3 +238,10 @@ export const PREF_CHAPTER_MODE = "webnex_chapter_mode";
 
 export const MAX_TAXONOMY_PARAMS = 12;
 export const CHAPTER_PAGE_CONCURRENCY = 16;
+
+/**
+ * Rebuilding a chapter list can mean a full SSR download plus one request per
+ * extra page, so it is the most expensive call in the runner. Keep it a little
+ * longer than the shared 60s TTL; new chapters appearing is not time-critical.
+ */
+export const CHAPTER_LIST_TTL_MS = 3 * 60_000;

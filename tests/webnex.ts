@@ -11,6 +11,7 @@ import {
   loadStreamedHtml,
   parseBrowseHtml,
   parseRelativeDate,
+  parseRscChapterList,
   parseSeriesHtml,
   toChapterPages,
   toChapters,
@@ -231,6 +232,27 @@ export async function testWebnex(): Promise<void> {
     bestChapters.length !== 1
   ) {
     throw new Error("Expected Webnex chapter parser to support all/best group modes");
+  }
+
+  const rscChaptersFixture = [
+    `47:["$","ol",null,{"className":"ch-list","children":[["$","li","number:470",{"className":"ch-row","children":[["$","$L49",null,{"className":"ch-link","href":"/read/so9n2bkp9k-8xsarrkg","children":[["$","span",null,{"className":"ch-num","children":[["$","span",null,{"aria-hidden":"true","children":"Ch. "}],["$","span",null,{"className":"visually-hidden","children":"Chapter "}],"470"]}],["$","span",null,{"className":"ch-title","children":"Bobbidi's Revenge!!"}]]}],["$","div",null,{"className":"ch-meta","children":[["$","$L58",null,{"current":{"href":"/read/so9n2bkp9k-8xsarrkg","name":"MANGA Plus","time":"1mo ago"},"choices":[{"href":"/read/so9n2bkp9k-174cuval","name":"Unknown","time":"2mo ago"}]}],["$","time",null,{"className":"ch-time","dateTime":"2026-10-31T02:39:24.000Z","children":"1mo ago"}]]}]]}],"$L5e"]}]`,
+    `5e:["$","li","number:469",{"className":"ch-row","children":[["$","$L49",null,{"className":"ch-link","href":"/read/so9n2bkp9k-pj3y9b3w","children":[["$","span",null,{"className":"ch-num","children":[["$","span",null,{"aria-hidden":"true","children":"Ch. "}],"469"]}]]}],["$","div",null,{"className":"ch-meta","children":[["$","span",null,{"className":"ch-source ch-credit","children":[["$","span",null,{"className":"ch-credit-group","children":"VIZ Media"}]]}],["$","time",null,{"className":"ch-time","dateTime":"2026-10-30T02:39:24.000Z","children":"1mo ago"}]]}]]}]`,
+    `8d:["$","nav",null,{"className":"pagination","children":[["$","a",null,{"href":"/manga/so9n2bkp9k?page=12","children":"12"}]]}]`,
+  ].join("\n");
+  const rscParsed = parseRscChapterList(rscChaptersFixture);
+  if (
+    rscParsed.totalChapterPages !== 12 ||
+    rscParsed.chapters.length !== 2 ||
+    rscParsed.chapters[0].number !== 470 ||
+    rscParsed.chapters[0].title !== "Bobbidi's Revenge!!" ||
+    rscParsed.chapters[0].uploads.length !== 2 ||
+    rscParsed.chapters[0].uploads[0].group !== "MANGA Plus" ||
+    rscParsed.chapters[0].uploads[1].slug !== "so9n2bkp9k-174cuval" ||
+    rscParsed.chapters[0].uploads[1].group !== undefined ||
+    rscParsed.chapters[1].number !== 469 ||
+    rscParsed.chapters[1].uploads[0].group !== "VIZ Media"
+  ) {
+    throw new Error("Expected Webnex RSC chapter parser to decode inline and deferred rows");
   }
 
   const readerHtml = `<script>document.cookie=["wnx_reader_v2=1797544109.iRQlitLEw6SGa0yS","Max-Age=21600","Path=/read/a-b"].join("; ")</script>`;

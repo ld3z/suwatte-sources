@@ -62,20 +62,35 @@ export function toAbsoluteUrl(value: string | null | undefined): string {
  * in raw SSR HTML so every card, metadata row, and chapter row is intact in Cheerio.
  */
 export function loadStreamedHtml(html: string): CheerioAPI {
-  const $ = load(html);
   const swapPattern =
     /(?:\$RS\("([^"]+)","([^"]+)"\)|\$RC\("([^"]+)","([^"]+)"\))/g;
-
+  const swaps: [string, string][] = [];
   for (const match of html.matchAll(swapPattern)) {
     const sourceId = match[1] ?? match[4];
     const targetId = match[2] ?? match[3];
-    if (!sourceId || !targetId) continue;
+    if (sourceId && targetId) swaps.push([sourceId, targetId]);
+  }
 
-    const src = $(`[id="${sourceId}"]`);
-    const target = $(`[id="${targetId}"]`);
-    if (src.length && target.length) {
-      target.replaceWith(src.contents());
-      src.remove();
+  // Strip `<script>` tags (including large Next.js RSC payloads) before parsing
+  // with Cheerio; callers that need RSC data read directly from the raw HTML.
+  const stripped = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
+  const $ = load(stripped);
+
+  if (swaps.length > 0) {
+    // Index all elements with an `id` once instead of re-scanning the DOM per swap.
+    const byId = new Map<string, ReturnType<typeof $>>();
+    $("[id]").each((_, el) => {
+      const id = el.attribs?.id;
+      if (id) byId.set(id, $(el));
+    });
+
+    for (const [sourceId, targetId] of swaps) {
+      const src = byId.get(sourceId);
+      const target = byId.get(targetId);
+      if (src && target) {
+        target.replaceWith(src.contents());
+        src.remove();
+      }
     }
   }
 
@@ -444,6 +459,288 @@ export function parseChapterList($: CheerioAPI): {
       }
     }
   });
+
+  return { chapters, totalChapterPages };
+}
+
+type RscElement = ["$", unknown, unknown, Record<string, unknown>];
+
+function isRscElement(value: unknown): value is RscElement {
+  return (
+    Array.isArray(value) &&
+    value.length >= 4 &&
+    value[0] === "$" &&
+    typeof value[3] === "object" &&
+    value[3] !== null
+  );
+}
+
+function hasRscClass(
+  props: Record<string, unknown>,
+  className: string
+): boolean {
+  const cls = props.className;
+  if (typeof cls !== "string") return false;
+  return cls === className || cls.split(/\s+/).includes(className);
+}
+
+/**
+ * Fast JSON-based parser for Next.js RSC (`RSC: 1`) chapter pages.
+ * Avoids downloading and Cheerio-parsing ~480 KB of SSR HTML per page on
+ * long-running series (500+ chapters).
+ */
+export function parseRscChapterList(rsc: string): {
+  chapters: ParsedChapterRow[];
+  totalChapterPages: number;
+} {
+  const rawById = new Map<string, string>();
+  const parsedById = new Map<string, unknown>();
+  let chListLineId: string | undefined;
+  let paginationRaw: string | undefined;
+
+  for (const line of rsc.split("\n")) {
+    const colon = line.indexOf(":");
+    if (colon <= 0) continue;
+    const id = line.slice(0, colon);
+    if (!/^[0-9a-f]+$/i.test(id)) continue;
+    const payload = line.slice(colon + 1);
+    if (!payload.startsWith("[") && !payload.startsWith("{")) continue;
+    rawById.set(id, payload);
+    if (!chListLineId && payload.includes('"className":"ch-list"')) {
+      chListLineId = id;
+    }
+    if (!paginationRaw && payload.includes('"className":"pagination"')) {
+      paginationRaw = payload;
+    }
+  }
+
+  let totalChapterPages = 1;
+  if (paginationRaw) {
+    for (const match of paginationRaw.matchAll(/[?&]page=(\d+)/g)) {
+      const num = Number(match[1]);
+      if (Number.isFinite(num) && num > totalChapterPages) {
+        totalChapterPages = num;
+      }
+    }
+  }
+
+  if (!chListLineId) {
+    return { chapters: [], totalChapterPages };
+  }
+
+  const resolve = (value: unknown, depth = 0): unknown => {
+    if (depth > 8 || typeof value !== "string") return value;
+    const match = value.match(/^\$L?([0-9a-f]+)$/i);
+    if (!match) return value;
+    const id = match[1];
+    if (parsedById.has(id)) return parsedById.get(id);
+    const raw = rawById.get(id);
+    if (!raw) return value;
+    try {
+      const parsed = JSON.parse(raw);
+      parsedById.set(id, parsed);
+      return parsed;
+    } catch {
+      return value;
+    }
+  };
+
+  const extractText = (
+    node: unknown,
+    skipVisuallyHidden = false,
+    depth = 0
+  ): string => {
+    if (depth > 16 || node === null || node === undefined || typeof node === "boolean") {
+      return "";
+    }
+    const resolved = resolve(node, depth);
+    if (typeof resolved === "string") {
+      return resolved.startsWith("$") ? "" : resolved;
+    }
+    if (typeof resolved === "number") return String(resolved);
+    if (isRscElement(resolved)) {
+      const props = resolved[3];
+      if (skipVisuallyHidden && hasRscClass(props, "visually-hidden")) {
+        return "";
+      }
+      return extractText(props.children, skipVisuallyHidden, depth + 1);
+    }
+    if (Array.isArray(resolved)) {
+      let out = "";
+      for (const child of resolved) {
+        out += extractText(child, skipVisuallyHidden, depth + 1);
+      }
+      return out;
+    }
+    return "";
+  };
+
+  const findElement = (
+    node: unknown,
+    predicate: (el: RscElement) => boolean,
+    depth = 0
+  ): RscElement | undefined => {
+    if (depth > 20 || node === null || node === undefined || typeof node === "boolean") {
+      return undefined;
+    }
+    const resolved = resolve(node, depth);
+    if (isRscElement(resolved)) {
+      if (predicate(resolved)) return resolved;
+      return findElement(resolved[3].children, predicate, depth + 1);
+    }
+    if (Array.isArray(resolved)) {
+      for (const child of resolved) {
+        const hit = findElement(child, predicate, depth + 1);
+        if (hit) return hit;
+      }
+    }
+    return undefined;
+  };
+
+  const parseRow = (rowNode: unknown): ParsedChapterRow | null => {
+    const resolved = resolve(rowNode);
+    if (!isRscElement(resolved) || !hasRscClass(resolved[3], "ch-row")) {
+      return null;
+    }
+
+    const linkEl = findElement(
+      resolved[3].children,
+      (el) => hasRscClass(el[3], "ch-link") && typeof el[3].href === "string"
+    );
+    if (!linkEl) return null;
+
+    const primarySlug = extractChapterSlug(String(linkEl[3].href));
+    if (!primarySlug) return null;
+
+    const numEl = findElement(linkEl[3].children, (el) =>
+      hasRscClass(el[3], "ch-num")
+    );
+    const number = parseChapterNumber(
+      numEl ? extractText(numEl[3].children, true) : ""
+    );
+
+    const titleEl = findElement(linkEl[3].children, (el) =>
+      hasRscClass(el[3], "ch-title")
+    );
+    const title = titleEl
+      ? cleanText(extractText(titleEl[3].children)) || undefined
+      : undefined;
+
+    const timeEl = findElement(
+      resolved[3].children,
+      (el) => el[1] === "time" || hasRscClass(el[3], "ch-time")
+    );
+    const primaryDate = timeEl
+      ? parseIsoOrRelativeDate(
+          typeof timeEl[3].dateTime === "string" ? timeEl[3].dateTime : undefined,
+          extractText(timeEl[3].children)
+        )
+      : undefined;
+
+    const pickerEl = findElement(
+      resolved[3].children,
+      (el) =>
+        typeof el[3].current === "object" &&
+        el[3].current !== null &&
+        typeof (el[3].current as Record<string, unknown>).href === "string"
+    );
+
+    let primaryGroup: string | undefined;
+    let resolvedPrimaryDate = primaryDate;
+    const uploads: ParsedChapterUpload[] = [];
+    const seenSlugs = new Set<string>([primarySlug]);
+
+    if (pickerEl) {
+      const current = pickerEl[3].current as Record<string, unknown>;
+      primaryGroup = normalizeGroupName(
+        typeof current.name === "string" ? current.name : undefined
+      );
+      if (!resolvedPrimaryDate && typeof current.time === "string") {
+        resolvedPrimaryDate = parseRelativeDate(current.time);
+      }
+
+      uploads.push({
+        slug: primarySlug,
+        group: primaryGroup,
+        date: resolvedPrimaryDate,
+        isPrimary: true,
+      });
+
+      const choices = Array.isArray(pickerEl[3].choices)
+        ? pickerEl[3].choices
+        : [];
+      for (const rawChoice of choices) {
+        if (!rawChoice || typeof rawChoice !== "object") continue;
+        const choice = rawChoice as Record<string, unknown>;
+        const slug =
+          typeof choice.href === "string"
+            ? extractChapterSlug(choice.href)
+            : undefined;
+        if (!slug || seenSlugs.has(slug)) continue;
+        seenSlugs.add(slug);
+
+        const group = normalizeGroupName(
+          typeof choice.name === "string" ? choice.name : undefined
+        );
+        const altDate =
+          (typeof choice.time === "string"
+            ? parseRelativeDate(choice.time)
+            : undefined) ?? resolvedPrimaryDate;
+
+        uploads.push({
+          slug,
+          group,
+          date: altDate,
+          isPrimary: false,
+        });
+      }
+    } else {
+      const groupEl = findElement(
+        resolved[3].children,
+        (el) =>
+          hasRscClass(el[3], "ch-source-name") ||
+          hasRscClass(el[3], "ch-credit-group")
+      );
+      primaryGroup = groupEl
+        ? normalizeGroupName(extractText(groupEl[3].children))
+        : undefined;
+
+      uploads.push({
+        slug: primarySlug,
+        group: primaryGroup,
+        date: resolvedPrimaryDate,
+        isPrimary: true,
+      });
+    }
+
+    return { number, title, uploads };
+  };
+
+  let root: unknown;
+  try {
+    root = JSON.parse(rawById.get(chListLineId)!);
+    parsedById.set(chListLineId, root);
+  } catch {
+    return { chapters: [], totalChapterPages };
+  }
+
+  const listEl = findElement(root, (el) => hasRscClass(el[3], "ch-list"));
+  if (!listEl) {
+    return { chapters: [], totalChapterPages };
+  }
+
+  const rawChildren = resolve(listEl[3].children);
+  const childArray = Array.isArray(rawChildren)
+    ? rawChildren
+    : rawChildren
+      ? [rawChildren]
+      : [];
+
+  const chapters: ParsedChapterRow[] = [];
+  for (const child of childArray) {
+    const parsed = parseRow(child);
+    if (parsed) chapters.push(parsed);
+  }
 
   return { chapters, totalChapterPages };
 }

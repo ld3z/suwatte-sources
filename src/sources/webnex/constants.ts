@@ -237,4 +237,4 @@ export const PREF_HIDDEN_FEEDS = "webnex_hidden_feeds";
 export const PREF_CHAPTER_MODE = "webnex_chapter_mode";
 
 export const MAX_TAXONOMY_PARAMS = 12;
-export const CHAPTER_PAGE_BATCH_SIZE = 5;
+export const CHAPTER_PAGE_CONCURRENCY = 16;

@@ -23,7 +23,7 @@ import {
 import { CACHE_TTL, SourceCache, stableKey } from "../../shared/cache";
 import {
   BASE_URL,
-  CHAPTER_PAGE_BATCH_SIZE,
+  CHAPTER_PAGE_CONCURRENCY,
   FEEDS,
   HOME_URL,
   USER_AGENT,
@@ -35,6 +35,7 @@ import {
   loadStreamedHtml,
   parseBrowseHtml,
   parseChapterList,
+  parseRscChapterList,
   parseSeriesHtml,
   toChapterPages,
   toChapters,
@@ -68,7 +69,7 @@ export default class Webnex implements Delegate {
     timeout: 30_000,
     retries: { count: 2, delay: 300 },
     rateLimit: {
-      permits: 6,
+      permits: 20,
       period: 1,
     },
     cloudflareResolutionURL: HOME_URL,
@@ -81,6 +82,7 @@ export default class Webnex implements Delegate {
   });
 
   private cache = new SourceCache();
+  private inflightSeries = new Map<string, Promise<ParsedSeriesPage>>();
 
   getConfiguration(): SourceConfiguration {
     return {
@@ -221,29 +223,43 @@ export default class Webnex implements Delegate {
           { length: firstPage.totalChapterPages - 1 },
           (_, i) => i + 2
         );
+        const pageRows: ParsedChapterRow[][] = new Array(remainingPages.length);
+        let nextIndex = 0;
 
-        for (
-          let start = 0;
-          start < remainingPages.length;
-          start += CHAPTER_PAGE_BATCH_SIZE
-        ) {
-          const batch = remainingPages.slice(
-            start,
-            start + CHAPTER_PAGE_BATCH_SIZE
-          );
-          const batchRows = await Promise.all(
-            batch.map(async (pageNum) => {
+        const workerCount = Math.min(
+          CHAPTER_PAGE_CONCURRENCY,
+          remainingPages.length
+        );
+        await Promise.all(
+          Array.from({ length: workerCount }, async () => {
+            while (nextIndex < remainingPages.length) {
+              const idx = nextIndex++;
+              const pageNum = remainingPages[idx];
               const response = await this.client.get(
                 `/manga/${encodeURIComponent(id)}?page=${pageNum}`,
-                { cookies }
+                {
+                  headers: {
+                    RSC: "1",
+                    Accept: "text/x-component, */*",
+                  },
+                  cookies,
+                }
               );
-              const $ = loadStreamedHtml(await response.text());
-              return parseChapterList($).chapters;
-            })
-          );
-          for (const rows of batchRows) {
-            allRows.push(...rows);
-          }
+              const body = await response.text();
+              if (!body.trimStart().startsWith("<")) {
+                const parsed = parseRscChapterList(body).chapters;
+                if (parsed.length > 0) {
+                  pageRows[idx] = parsed;
+                  continue;
+                }
+              }
+              pageRows[idx] = parseChapterList(loadStreamedHtml(body)).chapters;
+            }
+          })
+        );
+
+        for (const rows of pageRows) {
+          if (rows) allRows.push(...rows);
         }
       }
 
@@ -256,57 +272,59 @@ export default class Webnex implements Delegate {
     chapterId: string
   ): Promise<ChapterPage[]> {
     const slug = extractChapterSlug(chapterId) ?? chapterId.trim();
-    const readPath = `/read/${encodeURIComponent(slug)}`;
-    const readUrl = `${BASE_URL}${readPath}`;
+    return this.cache.cached(`pages:${slug}`, CACHE_TTL.pages, async () => {
+      const readPath = `/read/${encodeURIComponent(slug)}`;
+      const readUrl = `${BASE_URL}${readPath}`;
 
-    // Webnex embeds a short-lived signed `wnx_reader_v2` cookie in the HTML only
-    // when the reader route is fetched with browser document-navigation headers.
-    const readerResponse = await this.client.get(readPath, {
-      headers: {
-        Referer: HOME_URL,
-        "Sec-Fetch-Dest": "document",
-        "Sec-Fetch-Mode": "navigate",
-        "Sec-Fetch-Site": "same-origin",
-        "Sec-Fetch-User": "?1",
-      },
+      // Webnex embeds a short-lived signed `wnx_reader_v2` cookie in the HTML only
+      // when the reader route is fetched with browser document-navigation headers.
+      const readerResponse = await this.client.get(readPath, {
+        headers: {
+          Referer: HOME_URL,
+          "Sec-Fetch-Dest": "document",
+          "Sec-Fetch-Mode": "navigate",
+          "Sec-Fetch-Site": "same-origin",
+          "Sec-Fetch-User": "?1",
+        },
+      });
+
+      const token = extractReaderCookie(await readerResponse.text());
+      if (!token) {
+        throw new ChapterUnavailableError(
+          `Could not obtain reader token for ${readUrl}`
+        );
+      }
+
+      const pagesResponse = await this.client.get(`${readPath}/pages`, {
+        headers: {
+          Accept: "application/json, text/plain, */*",
+          Referer: readUrl,
+          "Sec-Fetch-Dest": "empty",
+          "Sec-Fetch-Mode": "cors",
+          "Sec-Fetch-Site": "same-origin",
+        },
+        cookies: [{ name: "wnx_reader_v2", value: token }],
+      });
+
+      const payload = (await pagesResponse.json()) as {
+        pages?: unknown;
+        message?: unknown;
+      };
+      const rawPages = Array.isArray(payload?.pages)
+        ? payload.pages.filter((p): p is string => typeof p === "string")
+        : [];
+
+      const pages = toChapterPages(rawPages);
+      if (pages.length === 0) {
+        const reason =
+          typeof payload?.message === "string" && payload.message
+            ? payload.message
+            : `Chapter pages unavailable: ${readUrl}`;
+        throw new ChapterUnavailableError(reason);
+      }
+
+      return pages;
     });
-
-    const token = extractReaderCookie(await readerResponse.text());
-    if (!token) {
-      throw new ChapterUnavailableError(
-        `Could not obtain reader token for ${readUrl}`
-      );
-    }
-
-    const pagesResponse = await this.client.get(`${readPath}/pages`, {
-      headers: {
-        Accept: "application/json, text/plain, */*",
-        Referer: readUrl,
-        "Sec-Fetch-Dest": "empty",
-        "Sec-Fetch-Mode": "cors",
-        "Sec-Fetch-Site": "same-origin",
-      },
-      cookies: [{ name: "wnx_reader_v2", value: token }],
-    });
-
-    const payload = (await pagesResponse.json()) as {
-      pages?: unknown;
-      message?: unknown;
-    };
-    const rawPages = Array.isArray(payload?.pages)
-      ? payload.pages.filter((p): p is string => typeof p === "string")
-      : [];
-
-    const pages = toChapterPages(rawPages);
-    if (pages.length === 0) {
-      const reason =
-        typeof payload?.message === "string" && payload.message
-          ? payload.message
-          : `Chapter pages unavailable: ${readUrl}`;
-      throw new ChapterUnavailableError(reason);
-    }
-
-    return pages;
   }
 
   // =============================== Settings ===============================
@@ -325,6 +343,7 @@ export default class Webnex implements Delegate {
   ): Promise<void> {
     await savePreferences(data ?? {});
     this.cache.clear();
+    this.inflightSeries.clear();
   }
 
   // =============================== Helpers ===============================
@@ -361,12 +380,26 @@ export default class Webnex implements Delegate {
     const cookies = preferenceCookies(prefs, safeMode);
     const cacheKey = `series:${id}:${stableKey(cookies)}`;
 
-    return this.cache.cached(cacheKey, CACHE_TTL.content, async () => {
+    const cached = this.cache.get<ParsedSeriesPage>(cacheKey);
+    if (cached !== undefined) return Promise.resolve(cached);
+
+    const existing = this.inflightSeries.get(cacheKey);
+    if (existing) return existing;
+
+    const promise = (async () => {
       const response = await this.client.get(
         `/manga/${encodeURIComponent(id)}`,
         { cookies }
       );
-      return parseSeriesHtml(await response.text(), id);
+      const parsed = parseSeriesHtml(await response.text(), id);
+      return this.cache.set(cacheKey, parsed, CACHE_TTL.content);
+    })().finally(() => {
+      if (this.inflightSeries.get(cacheKey) === promise) {
+        this.inflightSeries.delete(cacheKey);
+      }
     });
+
+    this.inflightSeries.set(cacheKey, promise);
+    return promise;
   }
 }

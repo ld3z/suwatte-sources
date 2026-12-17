@@ -1,0 +1,372 @@
+"use httpclient";
+
+import {
+  Chapter,
+  ChapterDestination,
+  ChapterPage,
+  ChapterUnavailableError,
+  Content,
+  ContentDestination,
+  Delegate,
+  Destination,
+  HomePage,
+  ItemListRequest,
+  PagedItemList,
+  SearchFilter,
+  SearchRequest,
+  SortOptions,
+  SourceConfiguration,
+  SourceInfo,
+  UIForm,
+} from "@suwatte/toolchain";
+
+import { CACHE_TTL, SourceCache, stableKey } from "../../shared/cache";
+import {
+  BASE_URL,
+  CHAPTER_PAGE_BATCH_SIZE,
+  FEEDS,
+  HOME_URL,
+  USER_AGENT,
+} from "./constants";
+import { info } from "./info";
+import {
+  cardToItem,
+  extractReaderCookie,
+  loadStreamedHtml,
+  parseBrowseHtml,
+  parseChapterList,
+  parseSeriesHtml,
+  toChapterPages,
+  toChapters,
+  toContent,
+} from "./parsers";
+import {
+  buildFeedUrl,
+  buildSearchFilters,
+  buildSearchUrl,
+  extractChapterSlug,
+  extractSeriesId,
+  parseDeepLink,
+  sortOptions,
+} from "./search";
+import {
+  buildSettingsForm,
+  isSafeModeEnabled,
+  loadPreferences,
+  preferenceCookies,
+  Preferences,
+  savePreferences,
+} from "./settings";
+import { ParsedChapterRow, ParsedSeriesPage } from "./types";
+
+export default class Webnex implements Delegate {
+  static info: SourceInfo = info;
+
+  client = new HttpClient({
+    baseUrl: BASE_URL,
+    maxRedirects: 5,
+    timeout: 30_000,
+    retries: { count: 2, delay: 300 },
+    rateLimit: {
+      permits: 6,
+      period: 1,
+    },
+    cloudflareResolutionURL: HOME_URL,
+    headers: {
+      "User-Agent": USER_AGENT,
+      Accept:
+        "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+      "Accept-Language": "en-US,en;q=0.9",
+    },
+  });
+
+  private cache = new SourceCache();
+
+  getConfiguration(): SourceConfiguration {
+    return {
+      imageReferer: HOME_URL,
+      urlHosts: ["webnex.cc"],
+    };
+  }
+
+  async handleURL(url: string): Promise<Destination | null> {
+    const target = parseDeepLink(url);
+    if (!target) return null;
+    if (target.kind === "chapter") {
+      return ChapterDestination({
+        contentId: target.contentId,
+        chapterId: target.chapterId,
+      });
+    }
+    return ContentDestination(target.id);
+  }
+
+  // =============================== Home Page ===============================
+
+  async getHomePage(): Promise<HomePage> {
+    const prefs = await loadPreferences();
+    const hidden = new Set(prefs.hiddenFeeds);
+    const visible = FEEDS.filter((feed) => !hidden.has(feed.id));
+    const feeds = visible.length > 0 ? visible : FEEDS;
+
+    return {
+      feeds: feeds.map((feed) => ({
+        id: feed.id,
+        title: feed.title,
+        content: { list: { key: feed.id } },
+      })),
+    };
+  }
+
+  // ============================== Item List ===============================
+
+  async getItemList(
+    request: ItemListRequest,
+    page: number
+  ): Promise<PagedItemList> {
+    const [prefs, safeMode] = await Promise.all([
+      loadPreferences(),
+      isSafeModeEnabled(),
+    ]);
+    const feed = FEEDS.find((f) => f.id === request.key) ?? FEEDS[0];
+    const url = buildFeedUrl(feed, Math.max(1, page), prefs, safeMode);
+    return this.fetchBrowseList(url, prefs, safeMode, CACHE_TTL.feed);
+  }
+
+  // =============================== Search ===============================
+
+  async getSortOptions(): Promise<SortOptions> {
+    return sortOptions();
+  }
+
+  async getSearchFilters(): Promise<SearchFilter[]> {
+    return buildSearchFilters(await isSafeModeEnabled());
+  }
+
+  async getSearchResults(
+    request: SearchRequest,
+    page: number
+  ): Promise<PagedItemList> {
+    const [prefs, safeMode] = await Promise.all([
+      loadPreferences(),
+      isSafeModeEnabled(),
+    ]);
+
+    const deepLink = parseDeepLink(request.query ?? "");
+    if (deepLink && page === 1) {
+      const targetId =
+        deepLink.kind === "chapter" ? deepLink.contentId : deepLink.id;
+      try {
+        const series = await this.fetchSeriesPage(targetId, prefs, safeMode);
+        if (series.detail.title) {
+          const content = toContent(series.detail);
+          return {
+            items: [
+              {
+                id: series.detail.id,
+                title: content.title,
+                subtitle: series.detail.kind,
+                coverImage: series.detail.cover,
+                webUrl: series.detail.canonicalUrl,
+                rating: content.rating,
+                statistics: content.statistics,
+              },
+            ],
+            total: 1,
+            isLastPage: true,
+          };
+        }
+      } catch (error) {
+        if (error instanceof CloudflareError) throw error;
+        // Fall through to standard browse search if direct lookup fails.
+      }
+    }
+
+    const url = buildSearchUrl(request, Math.max(1, page), prefs, safeMode);
+    return this.fetchBrowseList(url, prefs, safeMode, CACHE_TTL.search);
+  }
+
+  // =========================== Content Details ============================
+
+  async getContent(contentId: string): Promise<Content> {
+    const [prefs, safeMode] = await Promise.all([
+      loadPreferences(),
+      isSafeModeEnabled(),
+    ]);
+    const id = this.normalizeSeriesId(contentId);
+    const series = await this.fetchSeriesPage(id, prefs, safeMode);
+    if (!series.detail.title) {
+      throw new Error(`Webnex could not load series ${id}.`);
+    }
+    return toContent(series.detail);
+  }
+
+  // =============================== Chapters ===============================
+
+  async getChapters(contentId: string): Promise<Chapter[]> {
+    const [prefs, safeMode] = await Promise.all([
+      loadPreferences(),
+      isSafeModeEnabled(),
+    ]);
+    const id = this.normalizeSeriesId(contentId);
+    const cacheKey = `chapters:${id}:${prefs.chapterMode}:${safeMode}`;
+
+    return this.cache.cached(cacheKey, CACHE_TTL.chapters, async () => {
+      const firstPage = await this.fetchSeriesPage(id, prefs, safeMode);
+      const allRows: ParsedChapterRow[] = [...firstPage.chapters];
+
+      if (firstPage.totalChapterPages > 1) {
+        const cookies = preferenceCookies(prefs, safeMode);
+        const remainingPages = Array.from(
+          { length: firstPage.totalChapterPages - 1 },
+          (_, i) => i + 2
+        );
+
+        for (
+          let start = 0;
+          start < remainingPages.length;
+          start += CHAPTER_PAGE_BATCH_SIZE
+        ) {
+          const batch = remainingPages.slice(
+            start,
+            start + CHAPTER_PAGE_BATCH_SIZE
+          );
+          const batchRows = await Promise.all(
+            batch.map(async (pageNum) => {
+              const response = await this.client.get(
+                `/manga/${encodeURIComponent(id)}?page=${pageNum}`,
+                { cookies }
+              );
+              const $ = loadStreamedHtml(await response.text());
+              return parseChapterList($).chapters;
+            })
+          );
+          for (const rows of batchRows) {
+            allRows.push(...rows);
+          }
+        }
+      }
+
+      return toChapters(allRows, prefs.chapterMode);
+    });
+  }
+
+  async getChapterPages(
+    _contentId: string,
+    chapterId: string
+  ): Promise<ChapterPage[]> {
+    const slug = extractChapterSlug(chapterId) ?? chapterId.trim();
+    const readPath = `/read/${encodeURIComponent(slug)}`;
+    const readUrl = `${BASE_URL}${readPath}`;
+
+    // Webnex embeds a short-lived signed `wnx_reader_v2` cookie in the HTML only
+    // when the reader route is fetched with browser document-navigation headers.
+    const readerResponse = await this.client.get(readPath, {
+      headers: {
+        Referer: HOME_URL,
+        "Sec-Fetch-Dest": "document",
+        "Sec-Fetch-Mode": "navigate",
+        "Sec-Fetch-Site": "same-origin",
+        "Sec-Fetch-User": "?1",
+      },
+    });
+
+    const token = extractReaderCookie(await readerResponse.text());
+    if (!token) {
+      throw new ChapterUnavailableError(
+        `Could not obtain reader token for ${readUrl}`
+      );
+    }
+
+    const pagesResponse = await this.client.get(`${readPath}/pages`, {
+      headers: {
+        Accept: "application/json, text/plain, */*",
+        Referer: readUrl,
+        "Sec-Fetch-Dest": "empty",
+        "Sec-Fetch-Mode": "cors",
+        "Sec-Fetch-Site": "same-origin",
+      },
+      cookies: [{ name: "wnx_reader_v2", value: token }],
+    });
+
+    const payload = (await pagesResponse.json()) as {
+      pages?: unknown;
+      message?: unknown;
+    };
+    const rawPages = Array.isArray(payload?.pages)
+      ? payload.pages.filter((p): p is string => typeof p === "string")
+      : [];
+
+    const pages = toChapterPages(rawPages);
+    if (pages.length === 0) {
+      const reason =
+        typeof payload?.message === "string" && payload.message
+          ? payload.message
+          : `Chapter pages unavailable: ${readUrl}`;
+      throw new ChapterUnavailableError(reason);
+    }
+
+    return pages;
+  }
+
+  // =============================== Settings ===============================
+
+  async getSettingsPage(): Promise<UIForm> {
+    const [prefs, safeMode] = await Promise.all([
+      loadPreferences(),
+      isSafeModeEnabled(),
+    ]);
+    return buildSettingsForm(prefs, safeMode);
+  }
+
+  async onFormSubmitted(
+    _id: string,
+    data: Record<string, unknown>
+  ): Promise<void> {
+    await savePreferences(data ?? {});
+    this.cache.clear();
+  }
+
+  // =============================== Helpers ===============================
+
+  private normalizeSeriesId(raw: string): string {
+    return extractSeriesId(raw) ?? raw.trim();
+  }
+
+  private fetchBrowseList(
+    url: string,
+    prefs: Preferences,
+    safeMode: boolean,
+    ttlMs: number
+  ): Promise<PagedItemList> {
+    const cookies = preferenceCookies(prefs, safeMode);
+    const cacheKey = `browse:${url}:${stableKey(cookies)}`;
+
+    return this.cache.cached(cacheKey, ttlMs, async () => {
+      const response = await this.client.get(url, { cookies });
+      const parsed = parseBrowseHtml(await response.text());
+      return {
+        items: parsed.items.map(cardToItem),
+        total: parsed.total,
+        isLastPage: !parsed.hasNextPage || parsed.items.length === 0,
+      };
+    });
+  }
+
+  private fetchSeriesPage(
+    id: string,
+    prefs: Preferences,
+    safeMode: boolean
+  ): Promise<ParsedSeriesPage> {
+    const cookies = preferenceCookies(prefs, safeMode);
+    const cacheKey = `series:${id}:${stableKey(cookies)}`;
+
+    return this.cache.cached(cacheKey, CACHE_TTL.content, async () => {
+      const response = await this.client.get(
+        `/manga/${encodeURIComponent(id)}`,
+        { cookies }
+      );
+      return parseSeriesHtml(await response.text(), id);
+    });
+  }
+}

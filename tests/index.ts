@@ -26,6 +26,7 @@ import { testHentaiHere } from "./hentaihere";
 import { testMangaHub } from "./mangahub";
 import { testMkissa } from "./mkissa";
 import { testXComic } from "./xcomic";
+import { testWebnex } from "./webnex";
 
 async function main(): Promise<void> {
   const keepAlive = setInterval(() => {}, 1000);
@@ -54,6 +55,7 @@ async function main(): Promise<void> {
     await testMangaHub();
     await testMkissa();
     await testXComic();
+    await testWebnex();
 
     console.log("\nAll tests passed successfully for all runners!");
   } finally {

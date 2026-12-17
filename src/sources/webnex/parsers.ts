@@ -1,0 +1,838 @@
+import {
+  Chapter,
+  ChapterPage,
+  Content,
+  ContentRating,
+  ContentStatus,
+  ContentType,
+  Credit,
+  Item,
+  ReadingMode,
+  Tag,
+  TagSection,
+} from "@suwatte/toolchain";
+import { CheerioAPI, load } from "cheerio";
+
+import {
+  BASE_URL,
+  ChapterMode,
+  ContentRatingId,
+  FORMAT_NAMES,
+  GENRE_NAMES,
+  THEME_NAMES,
+} from "./constants";
+import { extractChapterSlug, extractSeriesId } from "./search";
+import {
+  ParsedCard,
+  ParsedChapterRow,
+  ParsedChapterUpload,
+  ParsedDetail,
+  ParsedListing,
+  ParsedSeriesPage,
+} from "./types";
+
+const GENRE_SET = new Set(GENRE_NAMES.map((name) => name.toLowerCase()));
+const FORMAT_SET = new Set(FORMAT_NAMES.map((name) => name.toLowerCase()));
+const THEME_SET = new Set(THEME_NAMES.map((name) => name.toLowerCase()));
+
+const RELATIVE_TIME_UNITS: Record<string, number> = {
+  s: 1_000,
+  m: 60_000,
+  h: 3_600_000,
+  d: 86_400_000,
+  w: 604_800_000,
+  mo: 2_592_000_000,
+  y: 31_536_000_000,
+};
+
+function cleanText(value: string | null | undefined): string {
+  return (value ?? "").replace(/\s+/g, " ").trim();
+}
+
+export function toAbsoluteUrl(value: string | null | undefined): string {
+  const trimmed = (value ?? "").trim();
+  if (!trimmed) return "";
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (trimmed.startsWith("//")) return `https:${trimmed}`;
+  return `${BASE_URL}${trimmed.startsWith("/") ? "" : "/"}${trimmed}`;
+}
+
+/**
+ * Resolves Next.js / React 19 out-of-order streaming placeholders (`$RS` and `$RC`)
+ * in raw SSR HTML so every card, metadata row, and chapter row is intact in Cheerio.
+ */
+export function loadStreamedHtml(html: string): CheerioAPI {
+  const $ = load(html);
+  const swapPattern =
+    /(?:\$RS\("([^"]+)","([^"]+)"\)|\$RC\("([^"]+)","([^"]+)"\))/g;
+
+  for (const match of html.matchAll(swapPattern)) {
+    const sourceId = match[1] ?? match[4];
+    const targetId = match[2] ?? match[3];
+    if (!sourceId || !targetId) continue;
+
+    const src = $(`[id="${sourceId}"]`);
+    const target = $(`[id="${targetId}"]`);
+    if (src.length && target.length) {
+      target.replaceWith(src.contents());
+      src.remove();
+    }
+  }
+
+  // Drop any unresolved streaming wrappers or loading skeletons.
+  $('div[hidden][id^="S:"], .sk-page, .sk-card, .sk-hero').remove();
+  return $;
+}
+
+export function parseRelativeDate(
+  text: string | null | undefined,
+  now = Date.now()
+): Date | undefined {
+  const trimmed = cleanText(text).toLowerCase();
+  if (!trimmed) return undefined;
+  if (trimmed === "just now") return new Date(now);
+
+  const match = trimmed.match(/^(\d+)\s*(mo|s|m|h|d|w|y)\s+ago$/);
+  if (!match) return undefined;
+  const amount = Number(match[1]);
+  const unitMs = RELATIVE_TIME_UNITS[match[2]];
+  if (!Number.isFinite(amount) || !unitMs) return undefined;
+  return new Date(now - amount * unitMs);
+}
+
+function parseIsoOrRelativeDate(
+  iso: string | undefined,
+  fallbackText?: string
+): Date | undefined {
+  if (iso) {
+    const parsed = new Date(iso);
+    if (!Number.isNaN(parsed.getTime())) return parsed;
+  }
+  return parseRelativeDate(fallbackText);
+}
+
+// =============================== Browse =================================
+
+export function parseBrowseHtml(html: string): ParsedListing {
+  const $ = loadStreamedHtml(html);
+  const items: ParsedCard[] = [];
+  const seen = new Set<string>();
+
+  $("article.card").each((_, element) => {
+    const card = $(element);
+    const link = card.find("a.card-link[href]").first();
+    const href = link.attr("href") ?? "";
+    const id = extractSeriesId(href);
+    if (!id || seen.has(id)) return;
+
+    const title = cleanText(card.find(".card-title").first().text());
+    if (!title) return;
+    seen.add(id);
+
+    const cover = toAbsoluteUrl(card.find("img.cover-img").first().attr("src"));
+    const meta = card.find(".card-meta").first();
+    const spans = meta
+      .find("span")
+      .map((__, span) => cleanText($(span).text()))
+      .get()
+      .filter(Boolean);
+
+    let kind: string | undefined;
+    let latestChapter: string | undefined;
+    for (const part of spans) {
+      if (/^(manga|manhwa|manhua)$/i.test(part)) {
+        kind = part;
+      } else if (/^ch\.?\s*/i.test(part)) {
+        latestChapter = part.replace(/^ch\.?\s*/i, "Ch. ");
+      }
+    }
+
+    const updatedAt = meta.find("time").first().attr("datetime") ?? undefined;
+    items.push({
+      id,
+      href,
+      title,
+      cover: cover || undefined,
+      kind,
+      latestChapter,
+      updatedAt,
+    });
+  });
+
+  const countText = cleanText($(".results-count").first().text());
+  const totalMatch = countText.match(/([\d,]+)\s+series/i);
+  const total = totalMatch
+    ? Number(totalMatch[1].replace(/,/g, ""))
+    : undefined;
+
+  let page: number | undefined;
+  let totalPages: number | undefined;
+  const stepperText = cleanText($(".page-stepper-text").first().text());
+  const stepperMatch = stepperText.match(/([\d,]+)\s*\/\s*([\d,]+)/);
+  if (stepperMatch) {
+    page = Number(stepperMatch[1].replace(/,/g, ""));
+    totalPages = Number(stepperMatch[2].replace(/,/g, ""));
+  }
+
+  const hasNextLink =
+    $("nav.pagination a.pagination-step")
+      .filter((_, el) => /^next$/i.test(cleanText($(el).text())))
+      .length > 0;
+
+  const hasNextPage =
+    hasNextLink ||
+    (page !== undefined && totalPages !== undefined && page < totalPages);
+
+  return {
+    items,
+    total: Number.isFinite(total) ? total : undefined,
+    page,
+    totalPages,
+    hasNextPage,
+  };
+}
+
+export function cardToItem(card: ParsedCard): Item {
+  const subtitleParts = [card.kind, card.latestChapter].filter(Boolean);
+  return {
+    id: card.id,
+    title: card.title,
+    subtitle: subtitleParts.length ? subtitleParts.join(" · ") : undefined,
+    coverImage: card.cover,
+    webUrl: `${BASE_URL}/manga/${card.id}`,
+    rating: ContentRating.EVERYONE,
+  };
+}
+
+// =============================== Series =================================
+
+function extractRscChunks(html: string): string {
+  const chunks: string[] = [];
+  const pattern = /self\.__next_f\.push\(\[1,"((?:[^"\\]|\\.)*)"\]\)/g;
+  for (const match of html.matchAll(pattern)) {
+    try {
+      chunks.push(JSON.parse(`"${match[1]}"`));
+    } catch {
+      // Ignore malformed chunks.
+    }
+  }
+  return chunks.join("\n");
+}
+
+function extractRscTaxonomy(rsc: string): { genres: string[]; tags: string[] } {
+  const match = rsc.match(
+    /"genres":(\[[^\]]*\]),"tags":(\[[^\]]*\])/
+  );
+  if (!match) return { genres: [], tags: [] };
+  try {
+    const genres = JSON.parse(match[1]);
+    const tags = JSON.parse(match[2]);
+    return {
+      genres: Array.isArray(genres)
+        ? genres.filter((x): x is string => typeof x === "string")
+        : [],
+      tags: Array.isArray(tags)
+        ? tags.filter((x): x is string => typeof x === "string")
+        : [],
+    };
+  } catch {
+    return { genres: [], tags: [] };
+  }
+}
+
+function parseContentRatingLabel(
+  label: string | undefined
+): ContentRatingId | undefined {
+  const lower = cleanText(label).toLowerCase();
+  if (lower.startsWith("pornographic") || lower.includes("18+")) {
+    return "pornographic";
+  }
+  if (lower.startsWith("erotica")) return "erotica";
+  if (lower.startsWith("suggestive")) return "suggestive";
+  if (lower.startsWith("safe")) return "safe";
+  return undefined;
+}
+
+function toContentRating(
+  rating: ContentRatingId | undefined,
+  genres: string[]
+): ContentRating {
+  if (rating === "pornographic" || rating === "erotica") {
+    return ContentRating.MATURE;
+  }
+  if (rating === "suggestive") return ContentRating.SUGGESTIVE;
+  if (rating === "safe") return ContentRating.EVERYONE;
+
+  const lowerGenres = new Set(genres.map((g) => g.toLowerCase()));
+  if (
+    lowerGenres.has("adult") ||
+    lowerGenres.has("hentai") ||
+    lowerGenres.has("smut") ||
+    lowerGenres.has("sexual violence")
+  ) {
+    return ContentRating.MATURE;
+  }
+  if (lowerGenres.has("ecchi") || lowerGenres.has("mature")) {
+    return ContentRating.SUGGESTIVE;
+  }
+  return ContentRating.EVERYONE;
+}
+
+function parseStatus(status: string | undefined): ContentStatus {
+  const lower = cleanText(status).toLowerCase();
+  if (!lower) return ContentStatus.UNKNOWN;
+  if (lower.includes("ongoing") || lower.includes("releasing")) {
+    return ContentStatus.ONGOING;
+  }
+  if (lower.includes("completed") || lower.includes("complete")) {
+    return ContentStatus.COMPLETED;
+  }
+  if (
+    lower.includes("hiatus") ||
+    lower.includes("season end") ||
+    lower.includes("on hold") ||
+    lower.includes("paused")
+  ) {
+    return ContentStatus.HIATUS;
+  }
+  if (
+    lower.includes("cancel") ||
+    lower.includes("dropped") ||
+    lower.includes("discontinued") ||
+    lower.includes("axed")
+  ) {
+    return ContentStatus.CANCELLED;
+  }
+  return ContentStatus.UNKNOWN;
+}
+
+function parseContentType(kind: string | undefined): ContentType {
+  switch (cleanText(kind).toLowerCase()) {
+    case "manhwa":
+      return ContentType.MANHWA;
+    case "manhua":
+      return ContentType.MANHUA;
+    default:
+      return ContentType.MANGA;
+  }
+}
+
+function parseTrackerLink(
+  url: string
+): { endpointKey?: string; title: string } | null {
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+
+  const anilist = trimmed.match(/anilist\.co\/manga\/(\d+)/i);
+  if (anilist) return { endpointKey: "anilist", title: "AniList" };
+
+  const mal = trimmed.match(/myanimelist\.net\/manga\/(\d+)/i);
+  if (mal) return { endpointKey: "mal", title: "MyAnimeList" };
+
+  const mu = trimmed.match(/mangaupdates\.com\/series\/([a-z0-9]+)/i);
+  if (mu) return { endpointKey: "mangaupdates", title: "MangaUpdates" };
+
+  const mb = trimmed.match(/mangabaka\.org\/([a-z0-9_-]+)/i);
+  if (mb) return { endpointKey: "mangabaka", title: "MangaBaka" };
+
+  const md = trimmed.match(/mangadex\.org\/title\/([a-z0-9-]+)/i);
+  if (md) return { endpointKey: "mangadex", title: "MangaDex" };
+
+  const comick = trimmed.match(/comick\.(?:dev|io)\/comic\/([a-z0-9_-]+)/i);
+  if (comick) return { endpointKey: "comick", title: "ComicK" };
+
+  return null;
+}
+
+function extractTrackerId(url: string): string | undefined {
+  return (
+    url.match(/anilist\.co\/manga\/(\d+)/i)?.[1] ??
+    url.match(/myanimelist\.net\/manga\/(\d+)/i)?.[1] ??
+    url.match(/mangaupdates\.com\/series\/([a-z0-9]+)/i)?.[1] ??
+    url.match(/mangabaka\.org\/([a-z0-9_-]+)/i)?.[1] ??
+    url.match(/mangadex\.org\/title\/([a-z0-9-]+)/i)?.[1] ??
+    url.match(/comick\.(?:dev|io)\/comic\/([a-z0-9_-]+)/i)?.[1]
+  );
+}
+
+function normalizeGroupName(raw: string | null | undefined): string | undefined {
+  const cleaned = cleanText(raw);
+  if (!cleaned) return undefined;
+  const lower = cleaned.toLowerCase();
+  if (lower === "unknown" || lower === "no group") return undefined;
+  return cleaned;
+}
+
+function parseChapterNumber(raw: string): number {
+  const cleaned = cleanText(raw)
+    .replace(/^ch\.?\s*/i, "")
+    .replace(/^chapter\s*/i, "");
+  const match = cleaned.match(/(\d+(?:\.\d+)?)/);
+  if (!match) return -1;
+  const num = Number(match[1]);
+  return Number.isFinite(num) && num >= 0 ? num : -1;
+}
+
+export function parseChapterList($: CheerioAPI): {
+  chapters: ParsedChapterRow[];
+  totalChapterPages: number;
+} {
+  const chapters: ParsedChapterRow[] = [];
+
+  $("li.ch-row").each((_, element) => {
+    const row = $(element);
+    const primaryLink = row.find("a.ch-link[href]").first();
+    const primarySlug = extractChapterSlug(primaryLink.attr("href") ?? "");
+    if (!primarySlug) return;
+
+    const numClone = primaryLink.find(".ch-num").first().clone();
+    numClone.find(".visually-hidden").remove();
+    const number = parseChapterNumber(numClone.text());
+
+    const title = cleanText(primaryLink.find(".ch-title").first().text()) || undefined;
+    const primaryTime = row.find("time.ch-time").first();
+    const primaryDate = parseIsoOrRelativeDate(
+      primaryTime.attr("datetime"),
+      primaryTime.text()
+    );
+    const primaryGroup = normalizeGroupName(
+      row.find(".ch-source-name, .ch-credit-group").first().text()
+    );
+
+    const uploads: ParsedChapterUpload[] = [
+      {
+        slug: primarySlug,
+        group: primaryGroup,
+        date: primaryDate,
+        isPrimary: true,
+      },
+    ];
+    const seenSlugs = new Set<string>([primarySlug]);
+
+    row.find(".ch-sources-menu a.ch-sources-item[href]").each((__, altEl) => {
+      const alt = $(altEl);
+      const slug = extractChapterSlug(alt.attr("href") ?? "");
+      if (!slug || seenSlugs.has(slug)) return;
+      seenSlugs.add(slug);
+
+      const group = normalizeGroupName(
+        alt.find(".ch-sources-name").first().text()
+      );
+      const altDate =
+        parseRelativeDate(alt.find(".ch-sources-time").first().text()) ??
+        primaryDate;
+
+      uploads.push({
+        slug,
+        group,
+        date: altDate,
+        isPrimary: false,
+      });
+    });
+
+    chapters.push({ number, title, uploads });
+  });
+
+  let totalChapterPages = 1;
+  $('.chapters nav.pagination a[href*="page="]').each((_, el) => {
+    const href = $(el).attr("href") ?? "";
+    const match = href.match(/[?&]page=(\d+)/);
+    if (match) {
+      const num = Number(match[1]);
+      if (Number.isFinite(num) && num > totalChapterPages) {
+        totalChapterPages = num;
+      }
+    }
+  });
+
+  return { chapters, totalChapterPages };
+}
+
+export function parseSeriesHtml(
+  html: string,
+  fallbackId: string
+): ParsedSeriesPage {
+  const $ = loadStreamedHtml(html);
+  const rsc = extractRscChunks(html);
+
+  const canonicalAttr = $('link[rel="canonical"]').first().attr("href") ?? "";
+  const id = extractSeriesId(canonicalAttr) ?? fallbackId;
+  const canonicalUrl = canonicalAttr
+    ? toAbsoluteUrl(canonicalAttr)
+    : `${BASE_URL}/manga/${id}`;
+
+  const title = cleanText($("h1.series-title").first().text());
+  const cover = toAbsoluteUrl($(".series-top-cover img").first().attr("src"));
+
+  const artworksSet = new Set<string>();
+  $(".cover-stack-peek").each((_, el) => {
+    const style = $(el).attr("style") ?? "";
+    const match = style.match(/url\(\s*["']?([^"')]+)["']?\s*\)/i);
+    if (match) {
+      const url = toAbsoluteUrl(match[1]);
+      if (url && url !== cover) artworksSet.add(url);
+    }
+  });
+
+  const additionalTitles: string[] = [];
+  const seenTitles = new Set<string>([title.toLowerCase()]);
+  $(".series-alt-name").each((_, el) => {
+    const alt = cleanText($(el).text());
+    if (!alt) return;
+    const key = alt.toLowerCase();
+    if (!seenTitles.has(key)) {
+      seenTitles.add(key);
+      additionalTitles.push(alt);
+    }
+  });
+
+  const authors: string[] = [];
+  const artists: string[] = [];
+  const studios: string[] = [];
+  $(".series-credits a[href]").each((_, el) => {
+    const href = $(el).attr("href") ?? "";
+    const name = cleanText($(el).text());
+    if (!name) return;
+    if (href.includes("author=")) {
+      if (!authors.includes(name)) authors.push(name);
+    } else if (href.includes("artist=")) {
+      if (!artists.includes(name)) artists.push(name);
+    } else if (href.includes("studio=")) {
+      if (!studios.includes(name)) studios.push(name);
+    }
+  });
+
+  let status: string | undefined;
+  let kind: string | undefined;
+  let year: string | undefined;
+  let language: string | undefined;
+  let demographic: string | undefined;
+  let contentRating: ContentRatingId | undefined;
+
+  $(".series-badges li").each((_, el) => {
+    const li = $(el);
+    const text = cleanText(li.text());
+    if (!text) return;
+    const href = li.find("a").first().attr("href") ?? "";
+
+    if (href.includes("kind=")) {
+      kind = text;
+    } else if (href.includes("demographic=")) {
+      demographic = text;
+    } else if (/^\d{4}$/.test(text)) {
+      year = text;
+    } else if (li.find(".dot").length > 0) {
+      status = text;
+    } else if (parseContentRatingLabel(text)) {
+      contentRating = parseContentRatingLabel(text);
+    } else if (!language) {
+      language = text;
+    }
+  });
+
+  const paragraphs = $(".series-desc p")
+    .map((_, el) => cleanText($(el).text()))
+    .get()
+    .filter(Boolean);
+  const summary =
+    paragraphs.length > 0
+      ? paragraphs.join("\n\n")
+      : cleanText($(".series-desc").first().text()) || undefined;
+
+  const scoreRaw = cleanText($(".cover-score strong").first().text());
+  const parsedScore = /^\d+(?:\.\d+)?$/.test(scoreRaw)
+    ? Number(scoreRaw)
+    : undefined;
+  const score =
+    parsedScore !== undefined && parsedScore > 0
+      ? Number(parsedScore.toFixed(2))
+      : undefined;
+
+  let views: number | undefined;
+  $(".series-stats span[title]").each((_, el) => {
+    const titleAttr = $(el).attr("title") ?? "";
+    const match = titleAttr.match(/([\d,]+)\s+views/i);
+    if (match) {
+      const num = Number(match[1].replace(/,/g, ""));
+      if (Number.isFinite(num)) views = num;
+    }
+  });
+
+  const chapterCountRaw = cleanText(
+    $(".cover-chapters strong").first().text()
+  ).replace(/,/g, "");
+  const chapterCount = /^\d+$/.test(chapterCountRaw)
+    ? Number(chapterCountRaw)
+    : undefined;
+
+  const genres: string[] = [];
+  const themes: string[] = [];
+  const formats: string[] = [];
+  const tags: string[] = [];
+  const groups: string[] = [];
+  const endpoints: Record<string, string> = {};
+  const links: { title: string; url: string }[] = [
+    { title: "Webnex", url: canonicalUrl },
+  ];
+
+  const pushUnique = (target: string[], value: string) => {
+    const cleaned = cleanText(value);
+    if (cleaned && !target.some((x) => x.toLowerCase() === cleaned.toLowerCase())) {
+      target.push(cleaned);
+    }
+  };
+
+  $(".detail-list .detail-row").each((_, rowEl) => {
+    const row = $(rowEl);
+    const label = cleanText(row.find("dt.detail-label").first().text()).toLowerCase();
+
+    if (label === "genres") {
+      row.find("a.chip").each((__, chip) => pushUnique(genres, $(chip).text()));
+    } else if (label === "themes") {
+      row.find("a.chip").each((__, chip) => pushUnique(themes, $(chip).text()));
+    } else if (label === "format" || label === "formats") {
+      row.find("a.chip").each((__, chip) => pushUnique(formats, $(chip).text()));
+    } else if (label === "tags") {
+      row.find("a.chip").each((__, chip) => pushUnique(tags, $(chip).text()));
+    } else if (label === "groups") {
+      row.find("a.detail-group").each((__, chip) => {
+        const clone = $(chip).clone();
+        clone.find(".detail-group-note").remove();
+        const groupName = normalizeGroupName(clone.text());
+        if (groupName) pushUnique(groups, groupName);
+      });
+    } else if (label.includes("track")) {
+      row.find("a[href]").each((__, linkEl) => {
+        const href = $(linkEl).attr("href") ?? "";
+        const info = parseTrackerLink(href);
+        if (!info) return;
+        const trackerId = extractTrackerId(href);
+        if (info.endpointKey && trackerId && !endpoints[info.endpointKey]) {
+          endpoints[info.endpointKey] = trackerId;
+        }
+        if (!links.some((l) => l.url === href)) {
+          links.push({ title: info.title, url: href });
+        }
+      });
+    }
+  });
+
+  // Merge full RSC taxonomy so tags collapsed behind "+N more" are preserved.
+  const rscTax = extractRscTaxonomy(rsc);
+  for (const name of rscTax.genres) {
+    const lower = name.toLowerCase();
+    if (FORMAT_SET.has(lower)) pushUnique(formats, name);
+    else if (THEME_SET.has(lower)) pushUnique(themes, name);
+    else pushUnique(genres, name);
+  }
+  for (const name of rscTax.tags) {
+    const lower = name.toLowerCase();
+    if (GENRE_SET.has(lower)) pushUnique(genres, name);
+    else if (FORMAT_SET.has(lower)) pushUnique(formats, name);
+    else if (THEME_SET.has(lower)) pushUnique(themes, name);
+    else pushUnique(tags, name);
+  }
+
+  const { chapters, totalChapterPages } = parseChapterList($);
+
+  return {
+    detail: {
+      id,
+      title,
+      canonicalUrl,
+      cover: cover || undefined,
+      artworks: [...artworksSet],
+      additionalTitles,
+      authors,
+      artists,
+      studios,
+      summary,
+      status,
+      kind,
+      year,
+      language,
+      demographic,
+      contentRating,
+      score,
+      views,
+      chapterCount,
+      genres,
+      themes,
+      formats,
+      tags,
+      groups,
+      endpoints,
+      links,
+    },
+    chapters,
+    totalChapterPages,
+  };
+}
+
+function toTags(names: string[]): Tag[] {
+  return names.map((name) => ({ id: name, title: name }));
+}
+
+export function toContent(detail: ParsedDetail): Content {
+  const credits: Credit[] = [];
+  const seenCredit = new Set<string>();
+  const addCredits = (names: string[], role: string) => {
+    for (const name of names) {
+      const key = `${role}:${name.toLowerCase()}`;
+      if (seenCredit.has(key)) continue;
+      seenCredit.add(key);
+      credits.push({ name, role });
+    }
+  };
+  addCredits(detail.authors, "Author");
+  addCredits(detail.artists, "Artist");
+  addCredits(detail.studios, "Studio");
+
+  const contentType = parseContentType(detail.kind);
+  const isLongStrip =
+    contentType === ContentType.MANHWA ||
+    contentType === ContentType.MANHUA ||
+    detail.formats.some((f) => f.toLowerCase() === "long strip");
+
+  const isOneshot =
+    detail.formats.some((f) => f.toLowerCase() === "oneshot") &&
+    detail.chapterCount === 1;
+
+  const properties: TagSection[] = [];
+  if (detail.themes.length) {
+    properties.push({ id: "themes", title: "Themes", tags: toTags(detail.themes) });
+  }
+  if (detail.formats.length) {
+    properties.push({
+      id: "formats",
+      title: "Format",
+      tags: toTags(detail.formats),
+    });
+  }
+  if (detail.tags.length) {
+    properties.push({ id: "tags", title: "Tags", tags: toTags(detail.tags) });
+  }
+
+  const additionalDetails: Record<string, string> = {};
+  if (detail.year) additionalDetails.Year = detail.year;
+  if (detail.language) additionalDetails.Language = detail.language;
+  if (detail.demographic) additionalDetails.Demographic = detail.demographic;
+  if (detail.groups.length) {
+    additionalDetails.Groups = detail.groups.slice(0, 6).join(", ");
+  }
+
+  const statistics =
+    detail.score || detail.views
+      ? {
+          ...(detail.score ? { rating: detail.score } : {}),
+          ...(detail.views ? { views: detail.views } : {}),
+        }
+      : undefined;
+
+  return {
+    title: detail.title,
+    coverImage: detail.cover || detail.canonicalUrl,
+    artworks: detail.artworks.length ? detail.artworks : undefined,
+    webUrl: detail.canonicalUrl,
+    rating: toContentRating(detail.contentRating, detail.genres),
+    status: parseStatus(detail.status),
+    contentType,
+    readingMode: isLongStrip ? ReadingMode.VERTICAL : ReadingMode.PAGED_MANGA,
+    isStandalone: isOneshot ? true : undefined,
+    summary: detail.summary,
+    additionalTitles: detail.additionalTitles.length
+      ? detail.additionalTitles
+      : undefined,
+    credits: credits.length ? credits : undefined,
+    genres: detail.genres.length ? toTags(detail.genres) : undefined,
+    properties: properties.length ? properties : undefined,
+    additionalDetails: Object.keys(additionalDetails).length
+      ? additionalDetails
+      : undefined,
+    statistics,
+    scores: detail.score
+      ? [
+          {
+            title: "Webnex",
+            value: detail.score,
+            maximum: 10,
+            url: `${detail.canonicalUrl}#reviews`,
+          },
+        ]
+      : undefined,
+    endpoints: Object.keys(detail.endpoints).length
+      ? detail.endpoints
+      : undefined,
+    links: detail.links.length ? detail.links : undefined,
+  };
+}
+
+// =============================== Chapters ===============================
+
+function providerId(name: string): string {
+  return (
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || "group"
+  );
+}
+
+export function toChapters(
+  rows: ParsedChapterRow[],
+  chapterMode: ChapterMode
+): Chapter[] {
+  const result: Chapter[] = [];
+  const seen = new Set<string>();
+
+  for (const row of rows) {
+    const uploads =
+      chapterMode === "best"
+        ? row.uploads.slice(0, 1)
+        : row.uploads;
+
+    for (const upload of uploads) {
+      if (!upload.slug || seen.has(upload.slug)) continue;
+      seen.add(upload.slug);
+
+      result.push({
+        id: upload.slug,
+        index: result.length,
+        number: row.number,
+        language: "en",
+        title: row.title,
+        date: upload.date,
+        webUrl: `${BASE_URL}/read/${encodeURIComponent(upload.slug)}`,
+        providers: upload.group
+          ? [
+              {
+                id: providerId(upload.group),
+                name: upload.group,
+                links: [],
+              },
+            ]
+          : undefined,
+      });
+    }
+  }
+
+  return result;
+}
+
+// ================================ Reader ================================
+
+/**
+ * Extracts the per-chapter signed `wnx_reader_v2` token embedded by Webnex in
+ * document-navigation responses for `/read/<slug>`.
+ */
+export function extractReaderCookie(html: string): string | null {
+  const match = html.match(/wnx_reader_v2=([^"'\\;\s]+)/);
+  return match ? match[1] : null;
+}
+
+export function toChapterPages(pages: string[]): ChapterPage[] {
+  return pages
+    .map((entry) => toAbsoluteUrl(entry))
+    .filter(Boolean)
+    .map((url) => ({ url }));
+}

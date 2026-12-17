@@ -1,0 +1,370 @@
+import emulate from "@suwatte/toolchain/emulator";
+import { readSourceVariants } from "@suwatte/toolchain/runtime";
+import { wrapDelegateWithValidation } from "@suwatte/toolchain/validate";
+import { ContentRating, ContentStatus, ContentType, ReadingMode } from "@suwatte/toolchain";
+
+import Webnex from "../src/sources/webnex";
+import { FEEDS } from "../src/sources/webnex/constants";
+import {
+  cardToItem,
+  extractReaderCookie,
+  loadStreamedHtml,
+  parseBrowseHtml,
+  parseRelativeDate,
+  parseSeriesHtml,
+  toChapterPages,
+  toChapters,
+  toContent,
+} from "../src/sources/webnex/parsers";
+import {
+  buildFeedUrl,
+  buildSearchUrl,
+  extractChapterSlug,
+  extractSeriesId,
+  parseDeepLink,
+} from "../src/sources/webnex/search";
+import { Preferences } from "../src/sources/webnex/settings";
+import { runWhenDirect } from "./support";
+
+export async function testWebnex(): Promise<void> {
+  console.log("\n==================================================");
+  console.log("Testing Webnex...");
+  console.log("==================================================");
+
+  console.log("\n1. Testing variant metadata, deep links, and URL builders...");
+  const variants = readSourceVariants(Webnex as any);
+  if (variants.length !== 1 || variants[0].id !== "en.ldez.webnex") {
+    throw new Error("Expected a single Webnex variant with id en.ldez.webnex");
+  }
+
+  if (
+    extractSeriesId("/manga/the-children-of-shiunji-family-le3cv64f8i") !== "le3cv64f8i" ||
+    extractSeriesId("https://webnex.cc/manga/7grhs7byoa") !== "7grhs7byoa" ||
+    extractSeriesId("/read/le3cv64f8i-uzsefbqa") !== "le3cv64f8i" ||
+    extractChapterSlug("/read/le3cv64f8i-uzsefbqa?group=Official") !== "le3cv64f8i-uzsefbqa" ||
+    parseDeepLink("https://webnex.cc/manga/bleach-7grhs7byoa")?.kind !== "series" ||
+    parseDeepLink("https://webnex.cc/read/7grhs7byoa-6crlnxnn")?.kind !== "chapter" ||
+    parseDeepLink("id:7grhs7byoa")?.kind !== "series" ||
+    parseDeepLink("regression") !== null
+  ) {
+    throw new Error("Expected Webnex deep link and ID extraction helpers to match");
+  }
+
+  const prefs: Preferences = {
+    maxRating: "erotica",
+    hiddenKinds: ["manhua"],
+    hiddenGenres: ["Horror"],
+    hiddenFeeds: [],
+    chapterMode: "all",
+  };
+
+  const feedUrl = buildFeedUrl(FEEDS[0], 2, prefs, false);
+  if (feedUrl !== "/browse?sort=updated&rating=erotica&page=2") {
+    throw new Error(`Unexpected feed URL: ${feedUrl}`);
+  }
+  const safeFeedUrl = buildFeedUrl(FEEDS[0], 1, prefs, true);
+  if (safeFeedUrl !== "/browse?sort=updated&rating=safe") {
+    throw new Error(`Expected safe mode to clamp feed rating: ${safeFeedUrl}`);
+  }
+
+  const searchUrl = buildSearchUrl(
+    {
+      query: "bleach",
+      sort: { key: "popular" },
+      filters: {
+        kind: { include: ["manga", "manhwa"], exclude: [] },
+        genres: { include: ["Action", "Comedy"], exclude: ["Horror"] },
+        formats: { include: ["Full Color"], exclude: [] },
+        tags: "Swordplay, -Harem",
+        match: "any",
+        chapters: "50",
+        yearFrom: "2000",
+        yearTo: "2020",
+        author: "Tite Kubo",
+      },
+    },
+    3,
+    prefs,
+    false
+  );
+  if (
+    !searchUrl.includes("q=bleach") ||
+    !searchUrl.includes("kind=manga&kind=manhwa") ||
+    !searchUrl.includes("genre=Action&genre=Comedy") ||
+    !searchUrl.includes("xgenre=Horror") ||
+    !searchUrl.includes("tag=Full%20Color&tag=Swordplay") ||
+    !searchUrl.includes("xtag=Harem") ||
+    !searchUrl.includes("match=any") ||
+    !searchUrl.includes("chapters=50") ||
+    !searchUrl.includes("from=2000&to=2020") ||
+    !searchUrl.includes("author=Tite%20Kubo") ||
+    !searchUrl.includes("page=3")
+  ) {
+    throw new Error(`Unexpected search URL: ${searchUrl}`);
+  }
+
+  console.log("\n2. Testing streamed HTML, browse, series, chapter, and reader parsers...");
+  const browseFixture = `
+    <div class="sk-card"></div>
+    <p class="results-count">59,500 series</p>
+    <nav class="page-stepper"><span class="page-stepper-text">1 / 1,653</span></nav>
+    <article class="card">
+      <a class="card-link" href="/manga/bleach-7grhs7byoa">
+        <span class="card-cover"><img src="https://images.webnex.cc/catalog/v1/covers/bleach.webp" class="cover-img"></span>
+        <template id="P:1"></template>
+      </a>
+      <p class="card-meta"><span>Manga</span><span>Ch.686.5</span><time datetime="2026-07-15T07:06:39.000Z">5mo ago</time></p>
+    </article>
+    <nav class="pagination"><a class="pagination-step" href="/browse?page=2">Next</a></nav>
+    <div hidden id="S:1"><h3 class="card-title">Bleach</h3></div>
+    <script>$RS("S:1","P:1")</script>
+  `;
+  const parsedBrowse = parseBrowseHtml(browseFixture);
+  const firstItem = parsedBrowse.items[0] ? cardToItem(parsedBrowse.items[0]) : undefined;
+  if (
+    parsedBrowse.items.length !== 1 ||
+    parsedBrowse.total !== 59500 ||
+    !parsedBrowse.hasNextPage ||
+    firstItem?.id !== "7grhs7byoa" ||
+    firstItem?.title !== "Bleach" ||
+    firstItem?.subtitle !== "Manga · Ch. 686.5"
+  ) {
+    throw new Error("Expected Webnex browse parser to resolve streamed cards");
+  }
+
+  const seriesFixture = `
+    <link rel="canonical" href="/manga/bleach-7grhs7byoa">
+    <article class="series">
+      <header class="series-top">
+        <div class="cover-stack">
+          <span class="cover-stack-peek is-1" style="background-image:url(&quot;https://images.webnex.cc/alt1.webp&quot;)"></span>
+          <button class="series-top-cover"><img src="https://images.webnex.cc/main.webp"></button>
+        </div>
+        <a class="cover-score"><strong>9.5</strong></a>
+        <span class="cover-chapters"><strong>721</strong> chapters</span>
+        <p class="series-stats"><span title="2,542 views"><strong>2.5K</strong> views</span></p>
+        <h1 class="series-title">Bleach</h1>
+        <p class="series-credits">
+          <span>By <a href="/browse?author=Tite%20Kubo">Tite Kubo</a></span>
+          <span>Art by <a href="/browse?artist=Tite%20Kubo">Tite Kubo</a></span>
+        </p>
+        <div class="series-alt">
+          <span class="series-alt-name">ブリーチ</span>
+          <span class="series-alt-name">Bleach</span>
+        </div>
+        <ul class="series-badges">
+          <li class="series-badge"><span class="dot"></span>Completed</li>
+          <li><a class="series-badge" href="/browse?kind=manga">Manga</a></li>
+          <li><a class="series-badge" href="/browse?from=2001&amp;to=2001">2001</a></li>
+          <li class="series-badge">Japanese</li>
+          <li><a class="series-badge" href="/browse?demographic=shounen">Shounen</a></li>
+          <li class="series-badge">Suggestive</li>
+        </ul>
+        <div class="series-desc"><p>Ichigo Kurosaki gains Soul Reaper powers.</p></div>
+        <dl class="detail-list">
+          <div class="detail-row"><dt class="detail-label">Genres</dt><dd><a class="chip" href="/browse?genre=Action">Action</a></dd></div>
+          <div class="detail-row"><dt class="detail-label">Themes</dt><dd><a class="chip" href="/browse?tag=Supernatural">Supernatural</a></dd></div>
+          <div class="detail-row"><dt class="detail-label">Format</dt><dd><a class="chip" href="/browse?tag=Award%20Winning">Award Winning</a></dd></div>
+          <div class="detail-row"><dt class="detail-label">Track it on</dt><template id="P:2"></template></div>
+        </dl>
+      </header>
+      <section class="chapters">
+        <ol class="ch-list">
+          <li class="ch-row">
+            <a class="ch-link" href="/read/7grhs7byoa-6crlnxnn">
+              <span class="ch-num"><span aria-hidden="true">Ch. </span><span class="visually-hidden">Chapter </span>686</span>
+              <span class="ch-title">Death &amp; Strawberry</span>
+            </a>
+            <div class="ch-meta">
+              <div class="ch-sources">
+                <button class="ch-source-trigger"><span class="ch-source-name">VIZ Media</span></button>
+                <div class="ch-sources-menu">
+                  <ul>
+                    <li><span class="ch-sources-item is-current"><span class="ch-sources-name">VIZ Media</span></span></li>
+                    <li><a class="ch-sources-item" href="/read/7grhs7byoa-v7zvsdvm"><span class="ch-sources-name">MANGA Plus</span><span class="ch-sources-time">2mo ago</span></a></li>
+                    <li><a class="ch-sources-item" href="/read/7grhs7byoa-grnx4yaj"><span class="ch-sources-name">Unknown</span><span class="ch-sources-time">1mo ago</span></a></li>
+                  </ul>
+                </div>
+              </div>
+              <time class="ch-time" datetime="2026-11-08T09:12:20.000Z">1mo ago</time>
+            </div>
+          </li>
+        </ol>
+        <nav class="pagination"><a href="/manga/bleach-7grhs7byoa?page=15#chapters">15</a></nav>
+      </section>
+    </article>
+    <div hidden id="S:2"><dd><a href="https://anilist.co/manga/30012">AniList</a><a href="https://myanimelist.net/manga/12">MAL</a></dd></div>
+    <script>$RS("S:2","P:2")</script>
+    <script>self.__next_f.push([1,"{\\"genres\\":[\\"Action\\"],\\"tags\\":[\\"Swordplay\\",\\"Shinigami\\"]}"])</script>
+  `;
+
+  const parsedSeries = parseSeriesHtml(seriesFixture, "7grhs7byoa");
+  const content = toContent(parsedSeries.detail);
+  const allChapters = toChapters(parsedSeries.chapters, "all");
+  const bestChapters = toChapters(parsedSeries.chapters, "best");
+
+  if (
+    parsedSeries.totalChapterPages !== 15 ||
+    content.title !== "Bleach" ||
+    content.status !== ContentStatus.COMPLETED ||
+    content.contentType !== ContentType.MANGA ||
+    content.readingMode !== ReadingMode.PAGED_MANGA ||
+    content.rating !== ContentRating.SUGGESTIVE ||
+    content.additionalTitles?.[0] !== "ブリーチ" ||
+    content.artworks?.[0] !== "https://images.webnex.cc/alt1.webp" ||
+    content.statistics?.rating !== 9.5 ||
+    content.statistics?.views !== 2542 ||
+    content.endpoints?.anilist !== "30012" ||
+    content.endpoints?.mal !== "12" ||
+    !content.properties?.some((s) => s.id === "tags" && s.tags.some((t) => t.title === "Shinigami"))
+  ) {
+    throw new Error("Expected Webnex series parser and content mapper to decode metadata");
+  }
+
+  if (
+    allChapters.length !== 3 ||
+    allChapters[0].id !== "7grhs7byoa-6crlnxnn" ||
+    allChapters[0].number !== 686 ||
+    allChapters[0].providers?.[0]?.name !== "VIZ Media" ||
+    allChapters[1].providers?.[0]?.name !== "MANGA Plus" ||
+    allChapters[2].providers !== undefined ||
+    bestChapters.length !== 1
+  ) {
+    throw new Error("Expected Webnex chapter parser to support all/best group modes");
+  }
+
+  const readerHtml = `<script>document.cookie=["wnx_reader_v2=1797544109.iRQlitLEw6SGa0yS","Max-Age=21600","Path=/read/a-b"].join("; ")</script>`;
+  const pages = toChapterPages([
+    "https://images.webnex.cc/catalog/v1/chapter-pages/01.webp",
+    "/api/image/official/token123/001.webp",
+  ]);
+  if (
+    extractReaderCookie(readerHtml) !== "1797544109.iRQlitLEw6SGa0yS" ||
+    !parseRelativeDate("3h ago") ||
+    loadStreamedHtml(browseFixture)(".sk-card").length !== 0 ||
+    pages.length !== 2 ||
+    pages[1].url !== "https://webnex.cc/api/image/official/token123/001.webp"
+  ) {
+    throw new Error("Expected Webnex reader cookie and page URL helpers to work");
+  }
+
+  console.log("\n3. Testing live Webnex catalogue, chapters, and reader...");
+  try {
+    const webnex = wrapDelegateWithValidation(emulate(Webnex), "Webnex");
+
+    const home = await webnex.getHomePage();
+    if (!home.feeds.some((f) => f.id === "latest") || !home.feeds.some((f) => f.id === "popular")) {
+      throw new Error("Expected Webnex home feeds");
+    }
+
+    const latest = await webnex.getItemList({ key: "latest" }, 1);
+    if (latest.items.length === 0 || latest.isLastPage) {
+      throw new Error("Expected paginated items in Webnex latest feed");
+    }
+    console.log("Latest feed page 1:", latest.items.length, "items, total:", latest.total);
+
+    const filters = await webnex.getSearchFilters();
+    const sorts = await webnex.getSortOptions();
+    if (filters.length < 10 || sorts.options.length < 5) {
+      throw new Error("Expected Webnex search filters and sort options");
+    }
+
+    const search = await webnex.getSearchResults(
+      {
+        query: "bleach",
+        filters: { kind: { include: ["manga"], exclude: [] } },
+      },
+      1
+    );
+    if (search.items.length === 0) {
+      throw new Error("Expected Webnex search results for 'bleach'");
+    }
+
+    const deepLinkResult = await webnex.getSearchResults(
+      { query: "https://webnex.cc/manga/the-children-of-shiunji-family-le3cv64f8i" },
+      1
+    );
+    if (deepLinkResult.items.length !== 1 || deepLinkResult.items[0].id !== "le3cv64f8i") {
+      throw new Error("Expected Webnex deep link lookup to resolve series");
+    }
+
+    const destination = await webnex.handleURL(
+      "https://webnex.cc/read/le3cv64f8i-uzsefbqa"
+    );
+    if (!destination || !("chapter" in destination)) {
+      throw new Error("Expected handleURL to resolve reader links to ChapterDestination");
+    }
+
+    // Test a live series with moderate chapter count (1-2 pages)
+    const targetId = "le3cv64f8i";
+    const liveContent = await webnex.getContent(targetId);
+    const liveChapters = await webnex.getChapters(targetId);
+    if (!liveContent.title || liveChapters.length === 0) {
+      throw new Error("Expected live Webnex content and chapters");
+    }
+
+    const livePages = await webnex.getChapterPages(targetId, liveChapters[0].id);
+    if (livePages.length === 0 || !livePages[0].url) {
+      throw new Error("Expected live Webnex chapter pages");
+    }
+
+    const imgCheck = await fetch(livePages[0].url, {
+      method: "GET",
+      headers: { Referer: "https://webnex.cc/" },
+    });
+    const imgBytes = await imgCheck.arrayBuffer();
+    if (
+      !imgCheck.ok ||
+      !imgCheck.headers.get("content-type")?.startsWith("image/") ||
+      imgBytes.byteLength === 0
+    ) {
+      throw new Error(
+        `Expected Webnex page image to be reachable (status=${imgCheck.status})`
+      );
+    }
+
+    // Also test an official proxied chapter (/api/image/official/...)
+    const officialPages = await webnex.getChapterPages("7grhs7byoa", "7grhs7byoa-6crlnxnn");
+    if (officialPages.length === 0 || !officialPages[0].url) {
+      throw new Error("Expected official proxied Webnex chapter pages");
+    }
+    const officialImg = await fetch(officialPages[0].url, {
+      method: "GET",
+      headers: { Referer: "https://webnex.cc/" },
+    });
+    const officialBytes = await officialImg.arrayBuffer();
+    if (
+      !officialImg.ok ||
+      !officialImg.headers.get("content-type")?.startsWith("image/") ||
+      officialBytes.byteLength === 0
+    ) {
+      throw new Error(
+        `Expected official Webnex image to be reachable (status=${officialImg.status})`
+      );
+    }
+
+    const settings = await webnex.getSettingsPage();
+    if (!settings || settings.sections.length < 2) {
+      throw new Error("Expected Webnex settings form");
+    }
+
+    console.log(
+      "Live Webnex series:",
+      liveContent.title,
+      "| chapters:",
+      liveChapters.length,
+      "| pages:",
+      livePages.length,
+      "| official pages:",
+      officialPages.length
+    );
+  } catch (error) {
+    if (!(error instanceof CloudflareError)) throw error;
+    console.log(
+      "Skipping live Webnex tests (Cloudflare challenge):",
+      error.resolutionURL
+    );
+  }
+}
+
+runWhenDirect(import.meta.url, testWebnex);

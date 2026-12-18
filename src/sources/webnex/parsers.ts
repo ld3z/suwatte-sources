@@ -405,14 +405,16 @@ function normalizeGroupName(raw: string | null | undefined): string | undefined 
 }
 
 function parseChapterNumber(raw: string): number {
-  const cleaned = cleanText(raw)
+  const text = cleanText(raw);
+  const cleaned = text
     .replace(/^ch\.?\s*/i, "")
     .replace(/^chapter\s*/i, "");
   const match = cleaned.match(/(\d+(?:\.\d+)?)/);
   if (!match) {
-    // Webnex puts "Oneshot" in the chapter-number slot. Number it as chapter 1
-    // so the app lists it like any other chapter instead of an unknown -1.
-    return /^one[-\s]?shot$/i.test(cleaned) ? 1 : -1;
+    // Webnex puts "Oneshot" or a bare "Chapter" in the number slot of
+    // single-chapter works. Number them 1 so the app lists them like any
+    // other chapter instead of an unknown -1.
+    return /^(?:one[-\s]?shot|ch(?:apter)?)$/i.test(text) ? 1 : -1;
   }
   const num = Number(match[1]);
   return Number.isFinite(num) && num >= 0 ? num : -1;

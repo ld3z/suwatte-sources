@@ -49,6 +49,20 @@ function cleanText(value: string | null | undefined): string {
   return (value ?? "").replace(/\s+/g, " ").trim();
 }
 
+/**
+ * Canonical comparison key for a series title. Webnex carries several catalog
+ * entries for the same work (one per source/scanlation group) whose display
+ * titles differ only by case or punctuation, so a plain string compare is not
+ * enough to spot them.
+ */
+export function normalizeListingTitle(title: string): string {
+  return cleanText(title)
+    .toLocaleLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^\p{L}\p{N}]+/gu, "");
+}
+
 export function toAbsoluteUrl(value: string | null | undefined): string {
   const trimmed = (value ?? "").trim();
   if (!trimmed) return "";
@@ -140,6 +154,7 @@ export function parseBrowseHtml(html: string): ParsedListing {
   const $ = loadStreamedHtml(html);
   const items: ParsedCard[] = [];
   const seen = new Set<string>();
+  const seenTitles = new Set<string>();
 
   $("article.card").each((_, element) => {
     const card = $(element);
@@ -150,7 +165,10 @@ export function parseBrowseHtml(html: string): ParsedListing {
 
     const title = cleanText(card.find(".card-title").first().text());
     if (!title) return;
+    const titleKey = normalizeListingTitle(title);
+    if (!titleKey || seenTitles.has(titleKey)) return;
     seen.add(id);
+    seenTitles.add(titleKey);
 
     const cover = toAbsoluteUrl(card.find("img.cover-img").first().attr("src"));
     const meta = card.find(".card-meta").first();

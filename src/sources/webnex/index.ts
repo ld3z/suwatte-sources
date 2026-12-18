@@ -34,6 +34,7 @@ import {
   cardToItem,
   extractReaderCookie,
   loadStreamedHtml,
+  normalizeListingTitle,
   parseBrowseHtml,
   parseChapterList,
   parseRscChapterList,
@@ -60,6 +61,25 @@ import {
   savePreferences,
 } from "./settings";
 import { ParsedChapterRow, ParsedSeriesPage } from "./types";
+
+/** Page number encoded in a browse URL (defaults to the first page). */
+function browsePage(url: string): number {
+  const match = url.match(/[?&]page=(\d+)/);
+  const page = match ? Number(match[1]) : 1;
+  return Number.isFinite(page) && page >= 1 ? page : 1;
+}
+
+/** Browse URL without its `page` parameter, used to group paginated requests. */
+function browseScope(url: string): string {
+  const question = url.indexOf("?");
+  if (question < 0) return url;
+  const params = url
+    .slice(question + 1)
+    .split("&")
+    .filter((part) => part && !/^page=\d+$/.test(part));
+  const base = url.slice(0, question);
+  return params.length ? `${base}?${params.join("&")}` : base;
+}
 
 export default class Webnex implements Delegate {
   static info: SourceInfo = info;
@@ -90,6 +110,13 @@ export default class Webnex implements Delegate {
    * from multiple screens at once.
    */
   private inflight = new Map<string, Promise<unknown>>();
+  /**
+   * Series already returned for each browse/search request. Webnex can list the
+   * same work under several IDs, and an entry can shift from one page to the
+   * next while the app is paginating, so per-page de-duplication in the parser
+   * is not enough to keep a title from appearing twice in a list.
+   */
+  private listedKeys = new Map<string, Set<string>>();
 
   getConfiguration(): SourceConfiguration {
     return {
@@ -351,6 +378,7 @@ export default class Webnex implements Delegate {
     await savePreferences(data ?? {});
     this.cache.clear();
     this.inflight.clear();
+    this.listedKeys.clear();
   }
 
   // =============================== Helpers ===============================
@@ -388,7 +416,7 @@ export default class Webnex implements Delegate {
     return promise;
   }
 
-  private fetchBrowseList(
+  private async fetchBrowseList(
     url: string,
     prefs: Preferences,
     safeMode: boolean,
@@ -396,8 +424,18 @@ export default class Webnex implements Delegate {
   ): Promise<PagedItemList> {
     const cookies = preferenceCookies(prefs, safeMode);
     const cacheKey = `browse:${url}:${stableKey(cookies)}`;
+    const listedKey = `listed:${browseScope(url)}:${stableKey(cookies)}`;
 
-    return this.cachedDeduped(cacheKey, ttlMs, async () => {
+    // A fresh first page starts a new listing; later pages are filtered against
+    // everything already returned for the same feed/search and preferences.
+    if (browsePage(url) <= 1) this.listedKeys.delete(listedKey);
+    let seen = this.listedKeys.get(listedKey);
+    if (!seen) {
+      seen = new Set<string>();
+      this.listedKeys.set(listedKey, seen);
+    }
+
+    const page = await this.cachedDeduped(cacheKey, ttlMs, async () => {
       const response = await this.client.get(url, { cookies });
       const parsed = parseBrowseHtml(await response.text());
       return {
@@ -406,6 +444,18 @@ export default class Webnex implements Delegate {
         isLastPage: !parsed.hasNextPage || parsed.items.length === 0,
       };
     });
+
+    const items = page.items.filter((item) => {
+      const titleKey = normalizeListingTitle(item.title ?? "");
+      const keys = [`id:${item.id}`, titleKey ? `title:${titleKey}` : ""];
+      if (keys.some((key) => key && seen!.has(key))) return false;
+      for (const key of keys) {
+        if (key) seen!.add(key);
+      }
+      return true;
+    });
+
+    return { ...page, items };
   }
 
   private fetchSeriesPage(

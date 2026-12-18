@@ -133,6 +133,41 @@ export async function testWebnex(): Promise<void> {
     throw new Error("Expected Webnex browse parser to resolve streamed cards");
   }
 
+  // Webnex often lists the same series more than once (one entry per source).
+  // Titles that differ only by case/punctuation must collapse to one card, and
+  // so must cards that reuse the same series id.
+  const duplicateBrowseFixture = `
+    <p class="results-count">5 series</p>
+    <article class="card">
+      <a class="card-link" href="/manga/my-s-class-hunters-2021-geunseo-aaaaaaaaaa"></a>
+      <h3 class="card-title">My S-Class Hunters (2021 · Geunseo)</h3>
+    </article>
+    <article class="card">
+      <a class="card-link" href="/manga/my-s-class-hunters-2021-geunseo-bbbbbbbbbb"></a>
+      <h3 class="card-title">My S-Class Hunters (2021 · Geunseo)</h3>
+    </article>
+    <article class="card">
+      <a class="card-link" href="/manga/my-s-class-hunters-2021-geunseo-cccccccccc"></a>
+      <h3 class="card-title">MY S-CLASS HUNTERS 2021 GEUNSEO</h3>
+    </article>
+    <article class="card">
+      <a class="card-link" href="/manga/another-series-aaaaaaaaaa"></a>
+      <h3 class="card-title">Another Series</h3>
+    </article>
+    <article class="card">
+      <a class="card-link" href="/manga/another-series-dddddddddd"></a>
+      <h3 class="card-title">Another Series</h3>
+    </article>
+  `;
+  const dedupedBrowse = parseBrowseHtml(duplicateBrowseFixture);
+  if (
+    dedupedBrowse.items.length !== 2 ||
+    dedupedBrowse.items[0].id !== "aaaaaaaaaa" ||
+    dedupedBrowse.items[1].id !== "dddddddddd"
+  ) {
+    throw new Error("Expected Webnex browse parser to collapse duplicate series titles");
+  }
+
   const seriesFixture = `
     <link rel="canonical" href="/manga/bleach-7grhs7byoa">
     <article class="series">

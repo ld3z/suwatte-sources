@@ -257,6 +257,18 @@ export async function testWebnex(): Promise<void> {
     throw new Error("Expected Webnex series parser and content mapper to decode metadata");
   }
 
+  // Webnex tags one-chapter works as "Oneshot". They must not be flagged as
+  // standalone, otherwise the app hides the chapter list for titles like
+  // https://webnex.cc/manga/ajisai-no-chiru-koro-ni-44d1ygyxiy.
+  const oneshotContent = toContent({
+    ...parsedSeries.detail,
+    formats: ["Oneshot"],
+    chapterCount: 1,
+  });
+  if (oneshotContent.isStandalone !== undefined) {
+    throw new Error("Expected Webnex one-shot titles to keep the chapter list visible");
+  }
+
   if (
     allChapters.length !== 3 ||
     allChapters[0].id !== "7grhs7byoa-6crlnxnn" ||

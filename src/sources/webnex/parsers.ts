@@ -1017,10 +1017,6 @@ export function toContent(detail: ParsedDetail): Content {
     contentType === ContentType.MANHUA ||
     detail.formats.some((f) => f.toLowerCase() === "long strip");
 
-  const isOneshot =
-    detail.formats.some((f) => f.toLowerCase() === "oneshot") &&
-    detail.chapterCount === 1;
-
   const properties: TagSection[] = [];
   if (detail.themes.length) {
     properties.push({ id: "themes", title: "Themes", tags: toTags(detail.themes) });
@@ -1061,7 +1057,8 @@ export function toContent(detail: ParsedDetail): Content {
     status: parseStatus(detail.status),
     contentType,
     readingMode: isLongStrip ? ReadingMode.VERTICAL : ReadingMode.PAGED_MANGA,
-    isStandalone: isOneshot ? true : undefined,
+    // Webnex uses "Oneshot" as a catalog tag for any single-chapter work. Marking
+    // those as standalone makes the app hide the chapter list, so leave it unset.
     summary: detail.summary,
     additionalTitles: detail.additionalTitles.length
       ? detail.additionalTitles

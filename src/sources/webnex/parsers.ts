@@ -409,7 +409,11 @@ function parseChapterNumber(raw: string): number {
     .replace(/^ch\.?\s*/i, "")
     .replace(/^chapter\s*/i, "");
   const match = cleaned.match(/(\d+(?:\.\d+)?)/);
-  if (!match) return -1;
+  if (!match) {
+    // Webnex puts "Oneshot" in the chapter-number slot. Number it as chapter 1
+    // so the app lists it like any other chapter instead of an unknown -1.
+    return /^one[-\s]?shot$/i.test(cleaned) ? 1 : -1;
+  }
   const num = Number(match[1]);
   return Number.isFinite(num) && num >= 0 ? num : -1;
 }

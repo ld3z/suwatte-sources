@@ -10,6 +10,7 @@ import {
   extractReaderCookie,
   loadStreamedHtml,
   parseBrowseHtml,
+  parseChapterList,
   parseRelativeDate,
   parseRscChapterList,
   parseSeriesHtml,
@@ -300,6 +301,34 @@ export async function testWebnex(): Promise<void> {
     rscParsed.chapters[1].uploads[0].group !== "VIZ Media"
   ) {
     throw new Error("Expected Webnex RSC chapter parser to decode inline and deferred rows");
+  }
+
+  // One-shots carry "Oneshot" in the number slot; they must be numbered 1 so the
+  // app lists them like any other chapter instead of an unknown -1.
+  const oneshotHtml = `
+    <ol class="ch-list">
+      <li class="ch-row">
+        <a class="ch-link" href="/read/44d1ygyxiy-lmx9ba0g">
+          <span class="ch-num">Oneshot</span>
+        </a>
+      </li>
+    </ol>
+  `;
+  const oneshotParsed = parseChapterList(loadStreamedHtml(oneshotHtml));
+  if (
+    oneshotParsed.chapters.length !== 1 ||
+    oneshotParsed.chapters[0].number !== 1
+  ) {
+    throw new Error("Expected SSR oneshot chapter to be numbered 1");
+  }
+
+  const oneshotRsc = `47:["$","ol",null,{"className":"ch-list","children":[["$","li",null,{"className":"ch-row","children":[["$","a",null,{"className":"ch-link","href":"/read/44d1ygyxiy-lmx9ba0g","children":[["$","span",null,{"className":"ch-num","children":"Oneshot"}]]}]]}]]}]`;
+  const oneshotRscParsed = parseRscChapterList(oneshotRsc);
+  if (
+    oneshotRscParsed.chapters.length !== 1 ||
+    oneshotRscParsed.chapters[0].number !== 1
+  ) {
+    throw new Error("Expected RSC oneshot chapter to be numbered 1");
   }
 
   const readerHtml = `<script>document.cookie=["wnx_reader_v2=1797544109.iRQlitLEw6SGa0yS","Max-Age=21600","Path=/read/a-b"].join("; ")</script>`;

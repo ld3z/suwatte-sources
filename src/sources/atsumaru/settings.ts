@@ -24,7 +24,7 @@ import {
   PREF_SHOW_18,
   TYPE_OPTIONS,
 } from "./constants";
-import { selectedIds } from "./utils";
+import { normalizeContentTypes, selectedIds } from "./utils";
 
 export interface Preferences {
   showAdult: boolean;
@@ -62,11 +62,15 @@ export async function loadPreferences(): Promise<Preferences> {
     ObjectStore.string(PREF_HIDDEN_KEYWORDS),
   ]);
 
+  const normalizedContentTypes = contentTypes
+    ? normalizeContentTypes(contentTypes)
+    : [];
+
   return {
     showAdult: showAdult ?? false,
     excludedGenres: excludedGenres ?? [],
     excludedTags: excludedTags ?? [],
-    contentTypes: contentTypes && contentTypes.length > 0 ? contentTypes : null,
+    contentTypes: normalizedContentTypes.length > 0 ? normalizedContentTypes : null,
     maxContentRating: maxContentRating ?? DEFAULT_MAX_CONTENT_RATING,
     minChapters: minChapters ?? 0,
     officialOnly: officialOnly ?? false,
@@ -189,11 +193,16 @@ export async function savePreferences(data: Record<string, unknown>): Promise<vo
       ? Math.max(0, Math.floor(data[key] as number))
       : undefined;
 
+  const contentTypes = selection(PREF_CONTENT_TYPES);
+
   const updates: [string, unknown][] = [
     [PREF_SHOW_18, boolean(PREF_SHOW_18)],
     [PREF_EXCLUDE_GENRES, selection(PREF_EXCLUDE_GENRES)],
     [PREF_EXCLUDED_TAGS, selection(PREF_EXCLUDED_TAGS)],
-    [PREF_CONTENT_TYPES, selection(PREF_CONTENT_TYPES)],
+    [
+      PREF_CONTENT_TYPES,
+      contentTypes !== undefined ? normalizeContentTypes(contentTypes) : undefined,
+    ],
     [PREF_MAX_CONTENT_RATING, string(PREF_MAX_CONTENT_RATING)],
     [PREF_MIN_CHAPTERS, wholeNumber(PREF_MIN_CHAPTERS)],
     [PREF_OFFICIAL_ONLY, boolean(PREF_OFFICIAL_ONLY)],

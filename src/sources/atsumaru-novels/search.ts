@@ -6,6 +6,7 @@ import { AtsumaruSearchResponse } from "./types";
 import {
   backtickList,
   buildQueryString,
+  normalizeContentTypes,
   parseInteger,
   selectedIds,
 } from "./utils";
@@ -28,7 +29,7 @@ export function buildSearchPath(
 
   const params: Record<string, string | number> = {
     q: query,
-    filter_by: buildFilterBy(request, showAdult).join(" && "),
+    filter_by: buildFilterBy(request, showAdult, query).join(" && "),
     page: String(page),
     per_page: String(BROWSE_LIMIT),
   };
@@ -39,15 +40,21 @@ export function buildSearchPath(
   }
 
   if (query !== "*") {
-    params["query_by"] = "title,englishTitle,otherNames,authors";
-    params["query_by_weights"] = "4,3,2,1";
-    params["num_typos"] = "4,3,2,1";
+    params["query_by"] = "title,englishTitle,otherNames,authors,acronyms";
+    params["query_by_weights"] = "4,3,2,2,1";
+    params["num_typos"] = "4,3,2,1,0";
+    params["prefix"] = "true,true,true,true,false";
+    params["infix"] = "off,off,fallback,off,off";
   }
 
   return `/collections/manga/documents/search?${buildQueryString(params)}`;
 }
 
-function buildFilterBy(request: SearchRequest, showAdult: boolean): string[] {
+function buildFilterBy(
+  request: SearchRequest,
+  showAdult: boolean,
+  query: string
+): string[] {
   const filters = (request.filters ?? {}) as Record<string, any>;
   const filterBy: string[] = ["hidden:!=true", "medium:=[`Novel`]"];
 
@@ -60,7 +67,7 @@ function buildFilterBy(request: SearchRequest, showAdult: boolean): string[] {
     filterBy.push(`genreIds:!=[${backtickList(excludedGenres)}]`);
   }
 
-  const types = selectedIds(filters.types);
+  const types = normalizeContentTypes(selectedIds(filters.types));
   if (types.length > 0) {
     filterBy.push(`type:=[${backtickList(types)}]`);
   }
@@ -86,11 +93,15 @@ function buildFilterBy(request: SearchRequest, showAdult: boolean): string[] {
 
   if (!showAdult) {
     filterBy.push("isAdult:=false");
+    // Typesense rejects `!=*`; `!=` also keeps titles without a rating.
+    filterBy.push("mbContentRating:!=[`Pornographic`]");
   }
 
-  // Typesense rejects `!=*`; `!=` also keeps titles without a rating.
-  filterBy.push("mbContentRating:!=[`Pornographic`]");
-  filterBy.push("views:>0");
+  if (request.sort?.key === "mbRating") {
+    filterBy.push("mbRating:>0");
+  } else if (query === "*" && (!request.sort || request.sort.key === "views")) {
+    filterBy.push("views:>0");
+  }
 
   return filterBy;
 }

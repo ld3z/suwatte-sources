@@ -18,6 +18,16 @@ export function backtickList(values: Iterable<string>): string {
   return [...values].map((value) => `\`${value}\``).join(",");
 }
 
+/** Normalizes legacy content type ids (e.g. "Manwha" -> "Manhwa") and deduplicates. */
+export function normalizeContentTypes(values: Iterable<string>): string[] {
+  const normalized = new Set<string>();
+  for (const value of values) {
+    if (!value) continue;
+    normalized.add(value === "Manwha" ? "Manhwa" : value);
+  }
+  return [...normalized];
+}
+
 /** Parses a free-text filter value as an integer, or returns null if it isn't one. */
 export function parseInteger(value: unknown): number | null {
   if (!value || typeof value !== "string") return null;

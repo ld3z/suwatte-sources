@@ -13,7 +13,7 @@ export const PREF_MIN_CHAPTERS = "pref_min_chapters";
 export const PREF_OFFICIAL_ONLY = "pref_official_only";
 export const PREF_HIDDEN_KEYWORDS = "pref_hidden_keywords";
 
-export const DEFAULT_CONTENT_TYPES = ["Manga", "Manwha", "Manhua", "OEL"];
+export const DEFAULT_CONTENT_TYPES = ["Manga", "Manhwa", "Manhua", "OEL", "Other"];
 
 /**
  * Tags applied to at least this many titles are offered as Excluded Tags;
@@ -55,7 +55,7 @@ export const GENRE_OPTIONS: LabeledOption[] = [
 
 export const TYPE_OPTIONS: LabeledOption[] = [
   { id: "Manga", title: "Manga" },
-  { id: "Manwha", title: "Manhwa" },
+  { id: "Manhwa", title: "Manhwa" },
   { id: "Manhua", title: "Manhua" },
   { id: "OEL", title: "OEL" },
   { id: "Other", title: "Other" },

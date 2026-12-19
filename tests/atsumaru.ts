@@ -106,12 +106,12 @@ export async function testAtsumaru(): Promise<void> {
   const search = await comicSource.getSearchResults({ query: "swordmaster" }, 1);
   console.log("Search hits count:", search.items.length, "total:", search.total);
 
-  console.log("\n3b. Testing tag exclusion query building...");
+  console.log("\n3b. Testing tag exclusion & legacy Manwha normalization in search...");
   const atsumaruPrefs: AtsumaruPreferences = {
     showAdult: false,
     excludedGenres: ["9"],
     excludedTags: ["12", "34"],
-    contentTypes: null,
+    contentTypes: ["Manga", "Manwha", "Manhua", "OEL"],
     maxContentRating: "Erotica",
     minChapters: 0,
     officialOnly: false,
@@ -119,6 +119,7 @@ export async function testAtsumaru(): Promise<void> {
   };
   const tagSearchPath = decodeURIComponent(buildAtsumaruSearchPath(
     {
+      query: "The Former Pastor’s Otherworldly Life",
       filters: {
         genres: { include: ["1"], exclude: ["7"] },
         tags: { include: ["12"], exclude: ["56"] },
@@ -136,6 +137,43 @@ export async function testAtsumaru(): Promise<void> {
   }
   if (!tagSearchPath.includes("genreIds:!=[`7`,`9`]") || !tagSearchPath.includes("genreIds:=`1`")) {
     throw new Error("Expected Atsumaru search to merge preference and filter genre exclusions");
+  }
+  if (tagSearchPath.includes("Manwha") || !tagSearchPath.includes("type:=[`Manga`,`Manhwa`,`Manhua`,`OEL`]")) {
+    throw new Error("Expected legacy Manwha content type to normalize to Manhwa in search filter_by");
+  }
+  if (!tagSearchPath.includes("query_by=title,englishTitle,otherNames,authors,acronyms")) {
+    throw new Error("Expected text search to include acronyms in query_by");
+  }
+  if (!tagSearchPath.includes("infix=off,off,fallback,off,off")) {
+    throw new Error("Expected text search to enable otherNames infix fallback");
+  }
+  if (tagSearchPath.includes("views:>0")) {
+    throw new Error("Expected text search not to filter by views:>0");
+  }
+
+  const adultSearchPath = decodeURIComponent(buildAtsumaruSearchPath(
+    { query: "test" } as any,
+    1,
+    { ...atsumaruPrefs, showAdult: true, maxContentRating: "Erotica" }
+  ));
+  if (!adultSearchPath.includes("isAdult:=true") || adultSearchPath.includes("mbContentRating")) {
+    throw new Error("Expected Adult Mode search not to exclude Pornographic via mbContentRating");
+  }
+
+  console.log("\n3c. Testing live search for Manhwa ('The Former Pastor’s Otherworldly Life') with saved legacy prefs...");
+  await comicSource.onFormSubmitted("test", {
+    pref_content_types: { include: ["Manga", "Manwha", "Manhua", "OEL"] },
+  });
+  const pastorSearch = await comicSource.getSearchResults(
+    { query: "The Former Pastor’s Otherworldly Life" },
+    1
+  );
+  if (!pastorSearch.items.some((item) => item.id === "BO-v")) {
+    throw new Error("Expected 'The Former Pastor’s Otherworldly Life' (BO-v) in search results");
+  }
+  const acronymSearch = await comicSource.getSearchResults({ query: "TFPOL" }, 1);
+  if (!acronymSearch.items.some((item) => item.id === "BO-v")) {
+    throw new Error("Expected acronym search 'TFPOL' to return BO-v");
   }
 
   const targetComicId = firstItem.id;

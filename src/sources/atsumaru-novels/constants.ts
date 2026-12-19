@@ -33,7 +33,7 @@ export const GENRE_OPTIONS: LabeledOption[] = [
 
 export const TYPE_OPTIONS: LabeledOption[] = [
   { id: "Manga", title: "Manga" },
-  { id: "Manwha", title: "Manhwa" },
+  { id: "Manhwa", title: "Manhwa" },
   { id: "Manhua", title: "Manhua" },
   { id: "OEL", title: "OEL" },
   { id: "Other", title: "Other" },

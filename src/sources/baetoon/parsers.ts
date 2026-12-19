@@ -147,41 +147,46 @@ export function toContent(detail: SeriesDetail): Content {
   };
 }
 
-function preferredSource(chapter: ChapterEntry): ChapterSource {
-  const sources = chapter.sources?.length ? chapter.sources : [chapter];
-  return sources[0];
-}
-
-/** Each chapter number maps to one canonical chapter (the first scanlation source). */
+/**
+ * One chapter per scanlation source. The site groups several releases under a
+ * single chapter number; merging them would make the app show one chapter with
+ * several providers instead of letting the reader pick each release.
+ */
 export function toChapters(detail: SeriesDetail): Chapter[] {
-  const byNumber = new Map<number, Chapter>();
-  const chapters = detail.chapters ?? [];
-  chapters.forEach((entry, index) => {
+  const chapters: Chapter[] = [];
+  const seen = new Set<string>();
+  for (const entry of detail.chapters ?? []) {
     const number = chapterNumber(entry.number ?? entry.title);
-    if (number < 0 || byNumber.has(number)) return;
-    const source = preferredSource(entry);
-    const sources = entry.sources?.length ? entry.sources : [];
-    byNumber.set(number, {
-      id: source.id,
-      index,
-      number,
-      title: entry.title && chapterNumber(entry.title) < 0 ? entry.title : undefined,
-      language: source.lang?.toLowerCase(),
-      date: source.datetime ? new Date(source.datetime) : undefined,
-      webUrl: `${BASE_URL}${source.href || entry.href}`,
-      providers: sources.length
-        ? sources.map((item) => {
-            const name = item.sourceName ?? "BaeToon";
-            return {
-              id: name.toLowerCase().replace(/[^a-z\d]+/g, "-"),
-              name,
-              links: [{ title: "Read", url: `${BASE_URL}${item.href}` }],
-            };
-          })
-        : undefined,
-    });
+    if (number < 0) continue;
+    const sources: ChapterSource[] = entry.sources?.length ? entry.sources : [entry];
+    for (const source of sources) {
+      if (!source?.id || seen.has(source.id)) continue;
+      seen.add(source.id);
+      const name = source.sourceName ?? "BaeToon";
+      const href = source.href || entry.href;
+      chapters.push({
+        id: source.id,
+        index: 0,
+        number,
+        title: entry.title && chapterNumber(entry.title) < 0 ? entry.title : undefined,
+        language: source.lang?.toLowerCase() ?? "en",
+        date: source.datetime ? new Date(source.datetime) : undefined,
+        webUrl: `${BASE_URL}${href}`,
+        providers: [
+          {
+            id: name.toLowerCase().replace(/[^a-z\d]+/g, "-"),
+            name,
+            links: [{ title: "Read", url: `${BASE_URL}${href}` }],
+          },
+        ],
+      });
+    }
+  }
+  chapters.sort((a, b) => b.number - a.number);
+  chapters.forEach((chapter, index) => {
+    chapter.index = index;
   });
-  return [...byNumber.values()].sort((a, b) => b.number - a.number);
+  return chapters;
 }
 
 export function toChapterPages(pages: string[] = []): ChapterPage[] {

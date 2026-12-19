@@ -142,13 +142,16 @@ export async function testBaetoon(): Promise<void> {
   console.log("\n4. Testing chapters and reader pages...");
   const chapters = toChapters(series as any);
   if (
-    chapters.length !== 2 ||
+    chapters.length !== 3 ||
     chapters[0].number !== 156 ||
-    chapters[1].number !== 155.1 ||
+    chapters[1].number !== 156 ||
+    chapters[2].number !== 155.1 ||
     chapters[0].id !== "6b259daa7c25d4a90697920e" ||
-    chapters[0].providers?.map((provider) => provider.name).join() !== "manhwaden,comix"
+    chapters[1].id !== "6b1e148745d8c499cede5c49" ||
+    chapters[0].providers?.map((provider) => provider.name).join() !== "manhwaden" ||
+    chapters[1].providers?.map((provider) => provider.name).join() !== "comix"
   ) {
-    throw new Error("Expected chapters sorted newest first with all scanlation sources");
+    throw new Error("Expected one chapter per scanlation source, sorted newest first");
   }
   if (
     toChapterPages([
@@ -204,7 +207,7 @@ export async function testBaetoon(): Promise<void> {
   const pages = await source.getChapterPages(ID, delegateChapters[0].id);
   if (
     delegateContent.title !== "Serena" ||
-    delegateChapters.length !== 2 ||
+    delegateChapters.length !== 3 ||
     pages.length !== 1 ||
     pages[0].url !== "https://example.org/1.webp"
   ) {

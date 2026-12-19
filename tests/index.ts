@@ -14,6 +14,7 @@ import { testNovelBuddy } from "./novelbuddy";
 import { testNovelArchive } from "./novel-archive";
 import { testNovelPing } from "./novelping";
 import { testToonkotsu } from "./toonkotsu";
+import { testBaetoon } from "./baetoon";
 import { testYaoiMe } from "./yaoime";
 import { testDynasty } from "./dynasty";
 import { testMadokami } from "./madokami";
@@ -43,6 +44,7 @@ async function main(): Promise<void> {
     await testNovelArchive();
     await testNovelPing();
     await testToonkotsu();
+    await testBaetoon();
     await testYaoiMe();
     await testDynasty();
     await testMadokami();

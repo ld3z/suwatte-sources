@@ -62,6 +62,9 @@ import {
 
 const API_PATH_REGEX = /\/api\//;
 const IMAGE_REGEX = /\.(?:avif|gif|jpe?g|png|webp|bin)(?:[?#]|$)/i;
+/** Matches Suwatte's in-app webview: cf_clearance is bound to the User-Agent. */
+const VERIFY_USER_AGENT =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
 /** Lets refused requests through so their status can be inspected. */
 const acceptAnyStatus = () => true;
 /** Titles, chapters and tags are reused by the detail and page calls. */
@@ -89,6 +92,12 @@ export default class Toonkotsu implements Delegate {
    * a redirect to a signed CDN URL (a bot check). Retries re-request the page,
    * which the origin then serves directly — the same recovery the site uses.
    */
+  /**
+   * Image requests (covers and reader pages) must never raise CloudflareError:
+   * the app reopens the verification webview for every one of them, so a
+   * challenged image would reload the page over and over. Return the raw
+   * response instead; the API client below owns the single verification flow.
+   */
   client = new HttpClient({
     baseUrl: BASE_URL,
     maxRedirects: 0,
@@ -97,6 +106,7 @@ export default class Toonkotsu implements Delegate {
       permits: 12,
       period: 1,
     },
+    validateStatus: acceptAnyStatus,
     cloudflareResolutionURL: `${BASE_URL}/`,
   });
 
@@ -186,24 +196,18 @@ export default class Toonkotsu implements Delegate {
             : "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
       );
       request.headers.set("Referer", `${BASE_URL}/`);
-      // The site challenges non-browser clients; keep the headers close to its own fetch calls.
-      if (!request.headers.has("User-Agent")) {
-        request.headers.set(
-          "User-Agent",
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
-        );
-      }
+      // Cloudflare binds cf_clearance to the User-Agent. Use the same UA as
+      // Suwatte's verification webview so one solve clears every request;
+      // a different UA makes the cookie invalid and asks again immediately.
+      request.headers.set("User-Agent", VERIFY_USER_AGENT);
       request.headers.set("Accept-Language", "en-US,en;q=0.9");
       return request;
     });
-
-    client.interceptors.response.use((response) => {
-      // The API answers in JSON and can't show the challenge; solving it on the site clears the domain.
-      if (response.headers.get("cf-mitigated")?.toLowerCase() === "challenge") {
-        throw new CloudflareError(`${BASE_URL}/`);
-      }
-      return response;
-    });
+    // Cloudflare challenges are handled by HttpClient's built-in detection:
+    // a non-2xx response with a challenge is raised as CloudflareError using
+    // the client's cloudflareResolutionURL. Adding a second check here made
+    // every challenged request (including image retries) surface the
+    // verification prompt again on top of the framework's own handling.
   }
 
   getConfiguration(): SourceConfiguration {
@@ -389,12 +393,16 @@ export default class Toonkotsu implements Delegate {
   // =========================== Content Details ============================
 
   async getContent(contentId: string): Promise<Content> {
-    const [item, tags, summary] = await Promise.all([
-      this.getTitle(contentId),
+    // The title request goes first. If it hits a Cloudflare challenge it raises
+    // one error, and the app shows the verification page once — firing the
+    // optional tag/description requests in parallel used to raise a second
+    // challenge before the clearance cookie was available.
+    const item = await this.getTitle(contentId);
+    if (!item) throw new Error(`Toonkotsu has no title with id ${contentId}.`);
+    const [tags, summary] = await Promise.all([
       this.getTags().catch((): Tag[] => []),
       this.getDescription(contentId),
     ]);
-    if (!item) throw new Error(`Toonkotsu has no title with id ${contentId}.`);
     return toContent(item, tags, summary);
   }
 

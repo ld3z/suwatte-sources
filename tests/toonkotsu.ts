@@ -1,3 +1,4 @@
+import axios from "axios";
 import emulate from "@suwatte/toolchain/emulator";
 import { ContentRating, ContentType } from "@suwatte/toolchain";
 import Toonkotsu from "../src/sources/toonkotsu";
@@ -283,7 +284,93 @@ export async function testToonkotsu(): Promise<void> {
     throw new Error("Expected popular feeds to continue with a follows-sorted browse catalog");
   }
 
-  console.log("\n8. Testing live catalogue access...");
+  console.log("\n8. Testing Cloudflare handling is not duplicated...");
+  // HttpClient already turns a challenged response into a CloudflareError using
+  // the client's cloudflareResolutionURL. A manual response interceptor that
+  // throws on the cf-mitigated header alone would surface the verification
+  // prompt again on top of the framework's check, including for successful
+  // responses and every image-page retry.
+  const cf = emulate(Toonkotsu) as any;
+  const challenged = {
+    request: { url: "https://toonkotsu.com/api/tags" },
+    headers: { get: (name: string) => (name.toLowerCase() === "cf-mitigated" ? "challenge" : null) },
+  };
+  for (const client of [cf.client, cf.pageFetch, cf.api]) {
+    for (const interceptor of (client as any).responseInterceptors ?? []) {
+      try {
+        await interceptor(challenged);
+      } catch (error) {
+        if (error instanceof CloudflareError) {
+          throw new Error("Expected Cloudflare detection to come only from HttpClient");
+        }
+      }
+    }
+  }
+
+  console.log("\n9. Testing challenged images do not reload the verification webview...");
+  const originalAdapter = (axios as any).defaults.adapter;
+  let seenUA = "";
+  (axios as any).defaults.adapter = async (config: any) => {
+    seenUA = config.headers["User-Agent"] ?? config.headers["user-agent"] ?? "";
+    return {
+      data: Buffer.from("Just a moment... cloudflare"),
+      status: 403,
+      statusText: "Forbidden",
+      headers: { "cf-mitigated": "challenge" },
+      config,
+      request: { res: { responseUrl: config.url } },
+    };
+  };
+  const keepAlive = setInterval(() => {}, 1000);
+  try {
+    const cfSource = emulate(Toonkotsu) as any;
+    let imageError: unknown;
+    try {
+      await cfSource.client.get("https://img.toonkotsu.com/api/page/x/data/0?r=1");
+    } catch (error) {
+      imageError = error;
+    }
+    if (imageError) {
+      throw new Error("Expected a challenged image request not to raise CloudflareError");
+    }
+
+    let apiError: unknown;
+    try {
+      await cfSource.api.get("/api/tags");
+    } catch (error) {
+      apiError = error;
+    }
+    if (!(apiError instanceof CloudflareError)) {
+      throw new Error("Expected the API client to raise a single CloudflareError");
+    }
+    if (!seenUA.includes("iPhone")) {
+      throw new Error("Expected the webview User-Agent so one Cloudflare solve covers all requests");
+    }
+  } finally {
+    (axios as any).defaults.adapter = originalAdapter;
+    clearInterval(keepAlive);
+  }
+
+  console.log("\n10. Testing a challenged content load makes only one API request...");
+  const single = emulate(Toonkotsu) as any;
+  let apiCalls = 0;
+  single.api = {
+    get: async () => {
+      apiCalls++;
+      throw new CloudflareError("https://toonkotsu.com/");
+    },
+  };
+  try {
+    await single.getContent("wq9cz10r0");
+    throw new Error("Expected the challenged content load to fail");
+  } catch (error) {
+    if (!(error instanceof CloudflareError)) throw error;
+  }
+  if (apiCalls !== 1) {
+    throw new Error(`Expected one challenged API request, got ${apiCalls}`);
+  }
+
+  console.log("\n11. Testing live catalogue access...");
   const toonkotsu = emulate(Toonkotsu);
   try {
     const home = await toonkotsu.getHomePage();

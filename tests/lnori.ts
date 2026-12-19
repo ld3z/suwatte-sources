@@ -56,11 +56,24 @@ export async function testLnori(): Promise<void> {
     throw new Error("Expected Alya Volume 4.5 to keep its half-volume number");
   }
 
-  console.log("\n5. Testing getChapterText (Overlord Volume 1)...");
+  console.log("\n5. Testing getChapterText (Overlord Volume 1, illustrations on by default)...");
   const lnoriText = await lnori.getChapterText("2405/overlord", "9177/overlord-vol-1-the-undead-king");
   console.log("First 120 chars:", lnoriText.body.slice(0, 120));
-  if (!lnoriText.body.startsWith("<h2>Prologue</h2>") || /<div|<span|<img/i.test(lnoriText.body)) {
-    throw new Error("Expected clean volume HTML starting at the Prologue");
+  console.log("Resources count:", lnoriText.resources?.length);
+  if (
+    !lnoriText.body.includes("<h2>Prologue</h2>") ||
+    /<div|<span/i.test(lnoriText.body) ||
+    !lnoriText.body.includes("<img") ||
+    !lnoriText.resources?.length
+  ) {
+    throw new Error("Expected clean volume HTML with illustrations enabled by default");
+  }
+
+  console.log("\n5b. Testing getChapterText with illustrations turned off...");
+  await lnori.onFormSubmitted("settings", { pref_show_illustrations: false });
+  const textOnly = await lnori.getChapterText("2405/overlord", "9177/overlord-vol-1-the-undead-king");
+  if (!textOnly.body.startsWith("<h2>Prologue</h2>") || /<div|<span|<img/i.test(textOnly.body)) {
+    throw new Error("Expected clean text-only volume HTML starting at the Prologue");
   }
 }
 

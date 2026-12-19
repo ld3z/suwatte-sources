@@ -3,7 +3,7 @@ import { UIForm, UIToggle } from "@suwatte/toolchain";
 import { PREF_SHOW_ILLUSTRATIONS } from "./constants";
 
 export async function loadShowIllustrations(): Promise<boolean> {
-  return (await ObjectStore.boolean(PREF_SHOW_ILLUSTRATIONS)) ?? false;
+  return (await ObjectStore.boolean(PREF_SHOW_ILLUSTRATIONS)) ?? true;
 }
 
 export async function buildSettingsForm(): Promise<UIForm> {
@@ -12,12 +12,12 @@ export async function buildSettingsForm(): Promise<UIForm> {
       {
         header: "Reader",
         footer:
-          "Includes color inserts and illustrations in volumes. LNORI's image server (img.lnori.com) was unreachable when this source was written; turn this off if volumes fail to load.",
+          "Includes color inserts and illustrations in volumes. Turn this off for text-only reading or if LNORI's image server (img.lnori.com) is unreachable.",
         views: [
           UIToggle({
             id: PREF_SHOW_ILLUSTRATIONS,
             title: "Show Illustrations",
-            defaultValue: false,
+            defaultValue: true,
             currentValue: await loadShowIllustrations(),
           }),
         ],

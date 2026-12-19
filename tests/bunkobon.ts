@@ -166,9 +166,19 @@ export async function testBunkobon(): Promise<void> {
     id: latest.id,
     number: latest.number,
     volume: latest.volume,
+    isSpecial: latest.isSpecial,
     title: latest.title,
     acquisition: latest.acquisitions?.[0],
   });
+  if (
+    latest.isSpecial !== true ||
+    latest.volume !== undefined ||
+    latest.title !== `Volume ${latest.number}`
+  ) {
+    throw new Error(
+      `Expected volume chapter to use isSpecial: true with "Volume <n>" title, got ${JSON.stringify(latest)}`
+    );
+  }
   const epub = oldest.acquisitions?.[0];
   if (!epub || epub.format !== AcquisitionFormat.EPUB || !epub.request?.url) {
     throw new Error(`Expected EPUB acquisition on chapter, got ${JSON.stringify(epub)}`);

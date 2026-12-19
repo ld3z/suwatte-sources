@@ -133,8 +133,9 @@ export function parseVolumes(html: string): Chapter[] {
         id: card.id,
         index: cards.length - 1 - position,
         number,
-        volume: number,
-        title: card.title || undefined,
+        // Promote "Volume <n>" as the row heading instead of "Vol. X, Chapter Y".
+        isSpecial: true,
+        title: `Volume ${number}`,
         language: "en",
         webUrl: bookUrl(card.id),
       };

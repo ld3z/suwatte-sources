@@ -51,8 +51,25 @@ export async function testLnori(): Promise<void> {
   if (lnoriChapters.at(-1)?.id !== "9177/overlord-vol-1-the-undead-king") {
     throw new Error("Expected Volume 1 as the oldest chapter");
   }
+  const latest = lnoriChapters[0];
+  if (
+    !latest ||
+    latest.isSpecial !== true ||
+    latest.volume !== undefined ||
+    latest.title !== `Volume ${latest.number}`
+  ) {
+    throw new Error(`Expected special "Volume <n>" chapter, got ${JSON.stringify(latest)}`);
+  }
   const alyaVolumes = await lnori.getChapters("11978/alya-sometimes-hides-her-feelings-in-russian");
-  if (!alyaVolumes.some((c) => c.volume === 4.5)) {
+  if (
+    !alyaVolumes.some(
+      (c) =>
+        c.number === 4.5 &&
+        c.title === "Volume 4.5" &&
+        c.isSpecial === true &&
+        c.volume === undefined
+    )
+  ) {
     throw new Error("Expected Alya Volume 4.5 to keep its half-volume number");
   }
 

@@ -428,30 +428,40 @@ export function toChapters(
       return orderA - orderB;
     });
 
-  const chapters: Chapter[] = ordered.map(({ book, position }) => {
-    const isExtra = Boolean(book.book_type && book.book_type !== "main");
-    const rawOrder =
-      typeof book.sort_order === "number" &&
-      Number.isFinite(book.sort_order) &&
-      book.sort_order >= 0
-        ? book.sort_order
-        : position + 1;
+  const rawOrders = ordered.map(({ book, position }) =>
+    typeof book.sort_order === "number" &&
+    Number.isFinite(book.sort_order) &&
+    book.sort_order >= 0
+      ? book.sort_order
+      : position + 1
+  );
 
-    const title =
+  // Prefer the actual volume number from the book title (e.g. Vol. 4.5) when
+  // all volumes in the series resolve to distinct numbers; otherwise fall back
+  // to Bunkobon's sequential sort_order (e.g. multi-part series that restart at Vol. 1).
+  const extractedNumbers = ordered.map(
+    ({ book }, idx) => extractVolumeNumber(book) ?? rawOrders[idx]
+  );
+  const useExtracted = new Set(extractedNumbers).size === extractedNumbers.length;
+
+  const chapters: Chapter[] = ordered.map(({ book }, idx) => {
+    const volumeNumber = useExtracted ? extractedNumbers[idx] : rawOrders[idx];
+    const volumeTitle = `Volume ${volumeNumber}`;
+    const fullTitle =
       (lang === "jp"
         ? book.title || book.title_orig
         : book.title || book.romaji || book.title_orig
-      )?.trim() || `Volume ${rawOrder}`;
+      )?.trim() || volumeTitle;
 
     const releaseDate = resolveBookDate(book, lang);
 
     return {
       id: String(book.id),
       index: 0,
-      number: rawOrder,
-      volume: !isExtra && rawOrder > 0 ? rawOrder : undefined,
-      isSpecial: isExtra ? true : undefined,
-      title,
+      number: volumeNumber,
+      // Promote volume title as the row heading instead of "Vol. X, Chapter Y".
+      isSpecial: true,
+      title: volumeTitle,
       language: isoLang,
       date: releaseDate,
       webUrl: bookWebUrl(book.id, lang),
@@ -460,8 +470,8 @@ export function toChapters(
         {
           id: `${lang}:${book.id}`,
           format: AcquisitionFormat.EPUB,
-          title,
-          fileName: sanitizeEpubFileName(title, book.id),
+          title: volumeTitle,
+          fileName: sanitizeEpubFileName(fullTitle, book.id),
           request: {
             url: epubDownloadUrl(book.id, lang),
           },
@@ -477,6 +487,30 @@ export function toChapters(
   });
 
   return chapters;
+}
+
+function extractVolumeNumber(book: BunkobonBookSummary): number | null {
+  const candidates = [book.title, book.romaji, book.title_orig];
+  for (const raw of candidates) {
+    const text = raw?.trim();
+    if (!text) continue;
+
+    const explicit =
+      text.match(/\b(?:Vol(?:ume)?\.?|Book)\s*(\d+(?:\.\d+)?)\b/i) ??
+      text.match(/第?\s*(\d+(?:\.\d+)?)\s*巻/) ??
+      text.match(/#\s*(\d+(?:\.\d+)?)\b/);
+    if (explicit) {
+      const parsed = Number(explicit[1]);
+      if (Number.isFinite(parsed) && parsed > 0) return parsed;
+    }
+
+    const trailing = text.match(/[\s:：\-–—](\d+(?:\.\d+)?)\s*$/);
+    if (trailing) {
+      const parsed = Number(trailing[1]);
+      if (Number.isFinite(parsed) && parsed > 0 && parsed < 1000) return parsed;
+    }
+  }
+  return null;
 }
 
 function resolveBookDate(

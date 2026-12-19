@@ -10,6 +10,9 @@ export const info: SourceInfo = {
   languages: LANGUAGES.map((l) => l.code),
   rating: ContentRating.MATURE,
   thumbnail: "bunkobon.jxl",
+  // Download-first EPUB acquisitions (AcquisitionFormat.EPUB, added in toolchain 1.1.0)
+  // require Suwatte 7.2.1+; older versions cannot read chapters without getChapterText.
+  minSupportedAppVersion: "7.2.1",
 };
 
 export interface BunkobonArgs {

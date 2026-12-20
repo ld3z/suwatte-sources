@@ -31,7 +31,6 @@ import {
 } from "./constants";
 import { info } from "./info";
 import {
-  chapterUrl,
   novelUrl,
   parseDeepLinkId,
   parseListResponse,
@@ -189,7 +188,6 @@ export default class NovelArchive implements Delegate {
     chapterId: string
   ): Promise<SourceChapterText> {
     const path = `/novels/${encodeURIComponent(contentId)}/chapters/${encodeURIComponent(chapterId)}?prefetch=1`;
-    const url = chapterUrl(contentId, chapterId);
     const cacheKey = `text:${path}`;
 
     const cached = this.cache.get<string>(cacheKey);
@@ -206,15 +204,14 @@ export default class NovelArchive implements Delegate {
         error instanceof CloudflareError
           ? "Novel Archive is showing a Cloudflare challenge."
           : `Request failed${(error as any)?.response?.status ? ` (HTTP ${(error as any).response.status})` : ""}.`;
-      return this.chapterError(detail, url);
+      return this.chapterError(detail);
     }
 
     const body = data.chapter?.content ? toChapterHtml(data.chapter.content) : "";
     if (!body) {
       return this.chapterError(
         data.error?.message?.trim() ||
-          "Novel Archive did not return any text for this chapter.",
-        url
+          "Novel Archive did not return any text for this chapter."
       );
     }
 
@@ -229,11 +226,11 @@ export default class NovelArchive implements Delegate {
   }
 
   /** Render failures as reader text; throwing leaves the chapter loading forever. */
-  private chapterError(message: string, url: string): SourceChapterText {
+  private chapterError(message: string): SourceChapterText {
     return this.chapterText(
       "<h3>Chapter unavailable</h3>" +
         `<p>${escapeHtml(message)}</p>` +
-        `<p><a href="${escapeHtml(url)}">Read this chapter on Novel Archive</a></p>`
+        "<p>Check the website.</p>"
     );
   }
 

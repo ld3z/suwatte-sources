@@ -193,6 +193,19 @@ export async function testBunkobon(): Promise<void> {
   }
   console.log("Verified EPUB HEAD:", headRes.status, contentType, headRes.headers.get("content-length"), "bytes");
 
+  console.log("\n5b. Testing single-volume completed title ('en:10770')...");
+  const singleVolumeContent = await enSource.getContent("en:10770");
+  const singleVolumeChapters = await enSource.getChapters("en:10770");
+  if ((singleVolumeContent as any).isStandalone === true) {
+    throw new Error(
+      "Single-volume completed titles must not be marked standalone (hides the chapter list)"
+    );
+  }
+  if (singleVolumeChapters.length === 0) {
+    throw new Error("Expected the single volume of en:10770 to appear in the chapter list");
+  }
+  console.log("Single-volume title:", singleVolumeContent.title, "chapters:", singleVolumeChapters.length);
+
   console.log("\n6. Testing variant-specific filters & sorts...");
   const [allFilters, enFilters, jaFilters, sorts] = await Promise.all([
     allSource.getSearchFilters(),

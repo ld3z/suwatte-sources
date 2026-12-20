@@ -5,7 +5,7 @@ import { BunkobonCollection } from "./types";
 export const info: SourceInfo = {
   id: "all.ldez.bunkobon",
   name: "Bunkobon",
-  version: 1.1,
+  version: 1.2,
   website: BASE_URL,
   languages: LANGUAGES.map((l) => l.code),
   rating: ContentRating.MATURE,

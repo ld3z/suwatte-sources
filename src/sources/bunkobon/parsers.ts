@@ -212,8 +212,8 @@ export function toContent(
     rating: parseRatingFromNames(genreTags.map((g) => g.id)),
     status,
     contentType: ContentType.NOVEL,
-    isStandalone:
-      books.length === 1 && status === ContentStatus.COMPLETED ? true : undefined,
+    // Do not mark single-volume works as standalone: the app hides the chapter
+    // list for standalone entries, which makes the volume disappear entirely.
     summary: parseSummary(series, lang),
     additionalTitles: nonEmpty(parseAdditionalTitles(series, title)),
     additionalDetails: details,

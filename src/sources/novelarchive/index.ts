@@ -2,7 +2,6 @@
 
 import {
   Chapter,
-  ChapterUnavailableError,
   Content,
   Delegate,
   HomePage,
@@ -41,6 +40,7 @@ import {
   toContent,
 } from "./parsers";
 import { buildListPath, buildSearchPath } from "./search";
+import { escapeHtml } from "./utils";
 import {
   NovelArchiveChapterResponse,
   NovelArchiveGenre,
@@ -48,6 +48,12 @@ import {
   NovelArchiveNovel,
   NovelArchiveNovelResponse,
 } from "./types";
+
+/** The API answers failed chapter reads with an `error` object instead of `chapter`. */
+type ChapterResponse = NovelArchiveChapterResponse & { error?: { message?: string } };
+
+/** Don't let a stalled chapter request leave the reader loading forever. */
+const CHAPTER_TEXT_TIMEOUT_MS = 15_000;
 
 export default class NovelArchive implements Delegate {
   static info: SourceInfo = info;
@@ -182,24 +188,54 @@ export default class NovelArchive implements Delegate {
     contentId: string,
     chapterId: string
   ): Promise<SourceChapterText> {
-    const data = await this.fetchJson<NovelArchiveChapterResponse>(
-      `/novels/${encodeURIComponent(contentId)}/chapters/${encodeURIComponent(chapterId)}?prefetch=1`
-    );
+    const path = `/novels/${encodeURIComponent(contentId)}/chapters/${encodeURIComponent(chapterId)}?prefetch=1`;
+    const url = chapterUrl(contentId, chapterId);
+    const cacheKey = `text:${path}`;
+
+    const cached = this.cache.get<string>(cacheKey);
+    if (cached !== undefined) return this.chapterText(cached);
+
+    let data: ChapterResponse;
+    try {
+      const response = await this.client.get(path, {
+        timeout: CHAPTER_TEXT_TIMEOUT_MS,
+      });
+      data = await response.json<ChapterResponse>();
+    } catch (error) {
+      const detail =
+        error instanceof CloudflareError
+          ? "Novel Archive is showing a Cloudflare challenge."
+          : `Request failed${(error as any)?.response?.status ? ` (HTTP ${(error as any).response.status})` : ""}.`;
+      return this.chapterError(detail, url);
+    }
+
     const body = data.chapter?.content ? toChapterHtml(data.chapter.content) : "";
     if (!body) {
-      throw new ChapterUnavailableError(
-        `Chapter text unavailable: ${chapterUrl(contentId, chapterId)}`
+      return this.chapterError(
+        data.error?.message?.trim() ||
+          "Novel Archive did not return any text for this chapter.",
+        url
       );
     }
 
-    return {
-      format: SourceChapterTextFormat.HTML,
-      body,
-      resources: [],
-    };
+    this.cache.set(cacheKey, body, CACHE_TTL.text);
+    return this.chapterText(body);
   }
 
   // =============================== Helpers ===============================
+
+  private chapterText(body: string): SourceChapterText {
+    return { format: SourceChapterTextFormat.HTML, body, resources: [] };
+  }
+
+  /** Render failures as reader text; throwing leaves the chapter loading forever. */
+  private chapterError(message: string, url: string): SourceChapterText {
+    return this.chapterText(
+      "<h3>Chapter unavailable</h3>" +
+        `<p>${escapeHtml(message)}</p>` +
+        `<p><a href="${escapeHtml(url)}">Read this chapter on Novel Archive</a></p>`
+    );
+  }
 
   private async fetchNovel(id: string): Promise<NovelArchiveNovel> {
     const data = await this.fetchJson<NovelArchiveNovelResponse>(

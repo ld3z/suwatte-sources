@@ -85,6 +85,32 @@ export async function testNovelArchive(): Promise<void> {
     if (!(error instanceof CloudflareError)) throw error;
     console.log("Skipping live Novel Archive tests (Cloudflare challenge):", error.resolutionURL);
   }
+
+  // Deterministic error checks: a failed chapter fetch must render a visible error,
+  // not throw (which leaves the reader spinning) or return an empty body.
+  const offlineSource = new NovelArchive() as any;
+  offlineSource.client.get = async () => {
+    const error: any = new Error("Request failed with status 403");
+    error.response = { status: 403 };
+    throw error;
+  };
+  const failedFetch = await offlineSource.getChapterText(shadowSlaveId, "99999");
+  if (!failedFetch.body.includes("Chapter unavailable") || !failedFetch.body.includes("HTTP 403")) {
+    throw new Error(`Expected a rendered fetch error, got: ${failedFetch.body}`);
+  }
+  console.log("Fetch failure page:", failedFetch.body.replace(/\s+/g, " "));
+
+  offlineSource.client.get = async () => ({
+    json: async () => ({
+      error: { type: "unknown", message: "Unable to fetch chapter 99999" },
+      content: [],
+    }),
+  });
+  const apiError = await offlineSource.getChapterText(shadowSlaveId, "99999");
+  if (!apiError.body.includes("Unable to fetch chapter 99999")) {
+    throw new Error(`Expected the API error message in the reader, got: ${apiError.body}`);
+  }
+  console.log("API error page:", apiError.body.replace(/\s+/g, " "));
 }
 
 runWhenDirect(import.meta.url, testNovelArchive);

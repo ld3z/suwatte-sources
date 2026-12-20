@@ -25,9 +25,13 @@ export function chapterUrl(id: string, number: string): string {
   return `${BASE_URL}/reader?novel=${id}&chapter=${number}`;
 }
 
-/** Extracts a novel id from a pasted `novel?id=` or `reader?novel=` URL. */
+/** Extracts a novel id from a pasted `novel?id=` or `reader?novel=` URL.
+ * Accepts both the current `.st` domain and the legacy `.cc` domain, which
+ * still appears in older shared links and now redirects to `.st`. */
 export function parseDeepLinkId(query: string): string | null {
-  const match = query.match(/novelarchive\.cc\/(?:novel\?(?:.*&)?id=|reader\?(?:.*&)?novel=)([a-f0-9]{24})/i);
+  const match = query.match(
+    /novelarchive\.(?:st|cc)\/(?:novel\?(?:.*&)?id=|reader\?(?:.*&)?novel=)([a-f0-9]{24})/i
+  );
   return match ? match[1] : null;
 }
 

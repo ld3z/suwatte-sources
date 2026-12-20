@@ -1,6 +1,7 @@
 import { LabeledOption } from "@suwatte/toolchain";
 
-export const BASE_URL = "https://novelarchive.cc";
+/** The old `.cc` domain now 301-redirects here; use the canonical host directly. */
+export const BASE_URL = "https://novelarchive.st";
 export const PAGE_LIMIT = 24;
 /** The trending and recently updated endpoints return at most 50 novels and ignore paging. */
 export const SHORT_LIST_LIMIT = 50;

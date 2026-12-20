@@ -39,11 +39,19 @@ export async function testNovelArchive(): Promise<void> {
     const archiveFilters = await novelArchive.getSearchFilters();
     console.log("Filters:", archiveFilters.map((f) => f.id));
     const archiveDeepLink = await novelArchive.getSearchResults(
-      { query: `https://novelarchive.cc/reader?novel=${shadowSlaveId}&chapter=12` },
+      { query: `https://novelarchive.st/reader?novel=${shadowSlaveId}&chapter=12` },
       1
     );
     if (archiveDeepLink.items[0]?.id !== shadowSlaveId) {
       throw new Error("Expected Novel Archive deep link to resolve to Shadow Slave");
+    }
+    // Legacy `.cc` links still redirect to `.st` and must keep resolving.
+    const archiveLegacyDeepLink = await novelArchive.getSearchResults(
+      { query: `https://novelarchive.cc/novel?id=${shadowSlaveId}` },
+      1
+    );
+    if (archiveLegacyDeepLink.items[0]?.id !== shadowSlaveId) {
+      throw new Error("Expected legacy Novel Archive deep link to resolve to Shadow Slave");
     }
 
     console.log("\n3. Testing getContent (Shadow Slave)...");

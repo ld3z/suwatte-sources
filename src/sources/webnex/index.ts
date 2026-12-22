@@ -104,13 +104,6 @@ export default class Webnex implements Delegate {
 
   private cache = new SourceCache();
   /**
-   * One promise per in-flight cache key. `SourceCache` intentionally lets
-   * concurrent callers each run a loader; for this runner that duplicates
-   * network round-trips and HTML parsing when the app asks for the same data
-   * from multiple screens at once.
-   */
-  private inflight = new Map<string, Promise<unknown>>();
-  /**
    * Series already returned for each browse/search request. Webnex can list the
    * same work under several IDs, and an entry can shift from one page to the
    * next while the app is paginating, so per-page de-duplication in the parser
@@ -247,7 +240,7 @@ export default class Webnex implements Delegate {
     const id = this.normalizeSeriesId(contentId);
     const cacheKey = `chapters:${id}:${prefs.chapterMode}:${safeMode}`;
 
-    return this.cachedDeduped(cacheKey, CHAPTER_LIST_TTL_MS, async () => {
+    return this.cache.cached(cacheKey, CHAPTER_LIST_TTL_MS, async () => {
       const cookies = preferenceCookies(prefs, safeMode);
       const firstPage = await this.fetchSeriesPage(id, prefs, safeMode, cookies);
       const allRows: ParsedChapterRow[] = [...firstPage.chapters];
@@ -306,7 +299,7 @@ export default class Webnex implements Delegate {
     chapterId: string
   ): Promise<ChapterPage[]> {
     const slug = extractChapterSlug(chapterId) ?? chapterId.trim();
-    return this.cachedDeduped(`pages:${slug}`, CACHE_TTL.pages, async () => {
+    return this.cache.cached(`pages:${slug}`, CACHE_TTL.pages, async () => {
       const readPath = `/read/${encodeURIComponent(slug)}`;
       const readUrl = `${BASE_URL}${readPath}`;
 
@@ -377,7 +370,6 @@ export default class Webnex implements Delegate {
   ): Promise<void> {
     await savePreferences(data ?? {});
     this.cache.clear();
-    this.inflight.clear();
     this.listedKeys.clear();
   }
 
@@ -385,35 +377,6 @@ export default class Webnex implements Delegate {
 
   private normalizeSeriesId(raw: string): string {
     return extractSeriesId(raw) ?? raw.trim();
-  }
-
-  /**
-   * Cache-aside with in-flight deduplication. `SourceCache` deliberately allows
-   * concurrent callers to each run a loader; here that would duplicate network
-   * round-trips and HTML parsing when several screens request the same data.
-   */
-  private cachedDeduped<T>(
-    key: string,
-    ttlMs: number,
-    loader: () => Promise<T>
-  ): Promise<T> {
-    const hit = this.cache.get<T>(key);
-    if (hit !== undefined) return Promise.resolve(hit);
-
-    const existing = this.inflight.get(key) as Promise<T> | undefined;
-    if (existing) return existing;
-
-    const promise = (async () => {
-      const value = await loader();
-      return this.cache.set(key, value, ttlMs);
-    })().finally(() => {
-      if (this.inflight.get(key) === promise) {
-        this.inflight.delete(key);
-      }
-    });
-
-    this.inflight.set(key, promise);
-    return promise;
   }
 
   private async fetchBrowseList(
@@ -435,7 +398,7 @@ export default class Webnex implements Delegate {
       this.listedKeys.set(listedKey, seen);
     }
 
-    const page = await this.cachedDeduped(cacheKey, ttlMs, async () => {
+    const page = await this.cache.cached(cacheKey, ttlMs, async () => {
       const response = await this.client.get(url, { cookies });
       const parsed = parseBrowseHtml(await response.text());
       return {
@@ -466,7 +429,7 @@ export default class Webnex implements Delegate {
   ): Promise<ParsedSeriesPage> {
     const cacheKey = `series:${id}:${stableKey(cookies)}`;
 
-    return this.cachedDeduped(cacheKey, CACHE_TTL.content, async () => {
+    return this.cache.cached(cacheKey, CACHE_TTL.content, async () => {
       const response = await this.client.get(
         `/manga/${encodeURIComponent(id)}`,
         { cookies }

@@ -20,7 +20,7 @@ import {
   TextFilter,
 } from "@suwatte/toolchain";
 
-import { CACHE_TTL, SourceCache } from "../../shared/cache";
+import { CACHE_TTL, SourceCache, stableKey } from "../../shared/cache";
 import {
   BASE_URL,
   FEEDS,
@@ -149,7 +149,10 @@ export default class NovelPing implements Delegate {
       }
     }
 
-    return parseListing(await this.fetchHtml(buildSearchPath(request, page)));
+    const key = `search:${stableKey({ ...request, page })}`;
+    return this.cache.cached(key, CACHE_TTL.search, async () =>
+      parseListing(await this.fetchHtml(buildSearchPath(request, page)))
+    );
   }
 
   // =========================== Content Details ============================

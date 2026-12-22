@@ -10,14 +10,14 @@ export function isSet(flag: HitomiFlag): boolean {
  * whose groups of `case N:` labels each end in `o = K; break;`.
  */
 export function parseImageServerRules(script: string): ImageServerRules {
-  const basePath = /\bb:\s*'([^']*)'/.exec(script)?.[1];
+  const basePath = /\bb:\s*['"]([^'"]*)['"]/.exec(script)?.[1];
   if (basePath === undefined) {
     throw new Error("Hitomi's image server script no longer defines a base path.");
   }
   const defaultOffset = parseInt(/var\s+o\s*=\s*(\d+)/.exec(script)?.[1] ?? "0", 10);
 
   const offsets = new Map<number, number>();
-  const switchBody = /switch\s*\(g\)\s*\{([\s\S]*?)\n\}/.exec(script)?.[1] ?? "";
+  const switchBody = /switch\s*\(g\)\s*\{([\s\S]*?)\}/.exec(script)?.[1] ?? "";
   let pending: number[] = [];
   for (const match of switchBody.matchAll(/case\s+(\d+):|o\s*=\s*(\d+)\s*;\s*break;/g)) {
     if (match[1] !== undefined) {
@@ -44,7 +44,9 @@ export function imageUrl(
 ): string {
   const ext = format === "avif" && isSet(file.hasavif) ? "avif" : "webp";
   const imageId = imageIdFromHash(file.hash);
-  const offset = rules.offsets.get(imageId) ?? rules.defaultOffset;
+  const offset =
+    (rules.offsets.size > 0 ? rules.offsets.get(imageId) : undefined) ??
+    rules.defaultOffset;
   const host = `${ext === "avif" ? "a" : "w"}${1 + offset}.${CDN_DOMAIN}`;
   return `https://${host}/${rules.basePath}${imageId}/${file.hash}.${ext}`;
 }

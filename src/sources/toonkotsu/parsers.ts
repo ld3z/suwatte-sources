@@ -299,10 +299,17 @@ function chapterDate(entry: ChapterEntry): Date | undefined {
 export function toChapters({ chapters }: ChaptersResponse): Chapter[] {
   // The API lists chapters oldest first, so expose the latest upload first.
   // Fill the result backwards instead of allocating a second full-size array.
-  const result = new Array<Chapter>(chapters.length);
+  // Duplicate or id-less entries cannot be opened in the reader.
+  const seenIds = new Set<string>();
+  const entries = chapters.filter((entry) => {
+    if (!entry.id || seenIds.has(entry.id)) return false;
+    seenIds.add(entry.id);
+    return true;
+  });
+  const result = new Array<Chapter>(entries.length);
   const providerIds = new Map<string, string>();
-  for (let index = 0; index < chapters.length; index++) {
-    const entry: ChapterEntry = chapters[chapters.length - index - 1];
+  for (let index = 0; index < entries.length; index++) {
+    const entry: ChapterEntry = entries[entries.length - index - 1];
     const number = numberValue(entry.number);
     const volumeNumber = numberValue(entry.volume);
     let providers: Chapter["providers"] = undefined;
@@ -347,4 +354,16 @@ export function toChapterPages(chapterId: string, count: number): ChapterPage[] 
   if (!Number.isInteger(count) || count <= 0) return [];
   const path = `${IMG_BASE_URL}/api/page/${encodeURIComponent(chapterId)}/data/`;
   return Array.from({ length: count }, (_, index) => ({ url: `${path}${index}?r=1` }));
+}
+
+/**
+ * The API entry usually carries the page count in `pages`; some feeds use
+ * aliases instead. Unknown counts yield 0 (no pages).
+ */
+export function chapterPageCount(entry: { pages?: number | null; pageCount?: number | null; totalPages?: number | null; pagesCount?: number | null }): number {
+  for (const key of ["pages", "pageCount", "totalPages", "pagesCount"] as const) {
+    const value = entry[key];
+    if (typeof value === "number" && Number.isFinite(value) && value > 0) return value;
+  }
+  return 0;
 }

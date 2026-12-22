@@ -568,8 +568,8 @@ export default class XComic implements Delegate {
     const first = await this.chapterPage(contentId, 1, dedupe, size, session.language);
     const entries = (first?.items ?? []).map((item) => item.data);
     const total = first?.paging?.total ?? entries.length;
-    if (total > entries.length && (first?.paging?.next ?? 0) !== 0) {
-      const pages = Math.ceil(total / size);
+    if (total > entries.length) {
+      const pages = Math.max(1, Math.ceil(total / size));
       const rest = await Promise.all(
         Array.from({ length: pages - 1 }, (_, offset) =>
           this.chapterPage(contentId, offset + 2, dedupe, size, session.language)
@@ -577,8 +577,10 @@ export default class XComic implements Delegate {
       );
       for (const page of rest) entries.push(...(page?.items ?? []).map((item) => item.data));
     }
-    if (entries.length < total) {
-      throw new Error(`xComic sent ${entries.length} of ${total} chapters for ${contentId}.`);
+    // The total can overcount (stale paging data), so only an empty list with a
+    // known total is an error.
+    if (entries.length === 0 && total > 0) {
+      throw new Error(`xComic sent no chapters for ${contentId} (expected ${total}).`);
     }
     return entries;
   }

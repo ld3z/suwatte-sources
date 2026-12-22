@@ -177,23 +177,38 @@ export function parseLastChapterPage(html: string): number {
   return Math.max(1, ...pages);
 }
 
+/** Reads a chapter number from its title when the site's `.chapter-no` is missing. */
+function parseChapterNumber(title: string): number | null {
+  const chapter = title.match(/\b(?:chapter|ch\.?)\s*(\d+(?:\.\d+)?)/i);
+  if (chapter) return parseFloat(chapter[1]);
+  const volume = title.match(/\bvol(?:ume)?\.?\s*(\d+)/i);
+  return volume ? parseFloat(volume[1]) : null;
+}
+
 /** Parses one chapter list page, in the site's order (oldest first). */
 export function parseChapterPage(html: string, contentId: string): Chapter[] {
   const $ = load(html);
+  const seen = new Set<string>();
   return $("ul.chapter-list li a")
     .toArray()
-    .flatMap((a) => {
+    .flatMap((a, index) => {
       const $a = $(a);
       const id = $a.attr("href")?.match(/\/(?:novel|book)\/[^/]+\/([^/?#]+)/)?.[1];
-      if (!id) return [];
+      if (!id || seen.has(id)) return [];
+      seen.add(id);
 
-      const number = Number($a.find(".chapter-no").text().trim());
+      const title = $a.find(".chapter-title").text().trim() || $a.attr("title") || undefined;
+      const labelText = $a.find(".chapter-no").text().trim();
+      const label = labelText ? Number(labelText) : NaN;
+      const fromTitle = title ? parseChapterNumber(title) : null;
+      // Site label, then title, then the row's ordinal position. Never NaN.
+      const number = !isNaN(label) ? label : (fromTitle ?? index + 1);
       return [
         {
           id,
           index: 0,
           number: isNaN(number) ? -1 : number,
-          title: $a.find(".chapter-title").text().trim() || $a.attr("title") || undefined,
+          title,
           language: "en",
           date: parseDateTime($a.find("time").attr("datetime")),
           webUrl: `${bookUrl(contentId)}/${id}`,

@@ -201,9 +201,14 @@ export function toContent(
 /** Parses a `galleries/{id}.js` script (`var galleryinfo = {...}`). */
 export function parseGalleryScript(script: string): HitomiGallery {
   const json = script.slice(script.indexOf("{"), script.lastIndexOf("}") + 1);
-  const gallery = JSON.parse(json) as HitomiGallery;
-  if (!gallery || !Array.isArray(gallery.files)) {
+  let gallery: unknown;
+  try {
+    gallery = JSON.parse(json) as HitomiGallery;
+  } catch {
     throw new Error("Hitomi returned an unreadable gallery.");
   }
-  return gallery;
+  if (!gallery || !Array.isArray((gallery as HitomiGallery).files)) {
+    throw new Error("Hitomi returned an unreadable gallery.");
+  }
+  return gallery as HitomiGallery;
 }

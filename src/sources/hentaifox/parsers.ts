@@ -303,10 +303,16 @@ export function parseRelativePostedDate(text?: string | null): Date | undefined 
 
 /** Parses `var g_th = $.parseJSON('{"1":"w,1280,1818",...}')`. */
 export function parseGThScript(html: string): HentaiFoxPageSpec[] {
-  const match = /g_th\s*=\s*\$\.parseJSON\('([^']+)'\)/.exec(html);
+  const match =
+    /g_th\s*=\s*(?:\$\.parseJSON|JSON\.parse)\(\s*(['"])((?:\\[\s\S]|(?!\1)[^\\])*)\1\s*\)/.exec(
+      html
+    );
   if (!match) return [];
   try {
-    const raw = JSON.parse(match[1]) as Record<string, string>;
+    const raw = JSON.parse(match[2].replace(/\\(['"])/g, "$1")) as Record<
+      string,
+      string
+    >;
     const entries: HentaiFoxPageSpec[] = [];
     for (const [key, val] of Object.entries(raw)) {
       const pageNum = parseInt(key, 10);

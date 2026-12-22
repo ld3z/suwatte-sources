@@ -3,6 +3,7 @@
 import {
   Chapter,
   ChapterPage,
+  ChapterUnavailableError,
   Content,
   Delegate,
   HomePage,
@@ -279,9 +280,13 @@ export default class Nhentai implements Delegate {
       this.fetchGallery(contentId, false),
       this.cdnConfig(),
     ]);
-    return gallery.pages.map((page) => ({
-      url: imageUrl(page.path, gallery.media_id, cdn),
-    }));
+    const pages = gallery.pages ?? [];
+    if (pages.length === 0 && (gallery.num_pages ?? 0) > 0) {
+      throw new ChapterUnavailableError(
+        `Chapter ${contentId} has no readable pages (${gallery.num_pages} expected).`
+      );
+    }
+    return pages.map((page) => ({ url: imageUrl(page.path, gallery.media_id, cdn) }));
   }
 
   // =============================== Settings ===============================

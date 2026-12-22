@@ -250,11 +250,14 @@ export function parseChapterId(chapterId: string): { chapter: string; type: "sub
 
 export function toChapters(manga: Manga): Chapter[] {
   const chapters: Chapter[] = [];
+  const seen = new Set<string>();
   const add = (strings: string[] | undefined, type: "sub" | "raw"): void => {
     for (const value of strings ?? []) {
       const number = Number(value);
       if (!Number.isFinite(number)) continue;
       const id = type === "raw" ? `raw:${value}` : value;
+      if (seen.has(id)) continue;
+      seen.add(id);
       chapters.push({
         id,
         index: chapters.length,
@@ -266,6 +269,10 @@ export function toChapters(manga: Manga): Chapter[] {
   };
   add(manga.availableChaptersDetail?.sub, "sub");
   add(manga.availableChaptersDetail?.raw, "raw");
+  chapters.sort((a, b) => b.number - a.number);
+  chapters.forEach((ch, idx) => {
+    ch.index = idx;
+  });
   return chapters;
 }
 

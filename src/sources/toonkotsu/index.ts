@@ -32,6 +32,7 @@ import {
   parseDeepLinkId,
   parseDescription,
   toChapterPages,
+  chapterPageCount,
   toChapters,
   toContent,
   toItems,
@@ -425,7 +426,7 @@ export default class Toonkotsu implements Delegate {
     if (!chapter) {
       throw new Error(`Toonkotsu has no chapter ${chapterId} for ${contentId}.`);
     }
-    const pages = toChapterPages(chapterId, chapter.pages ?? 0);
+    const pages = toChapterPages(chapterId, chapterPageCount(chapter));
     if (!pages.length) throw new Error(`Chapter ${chapterId} has no pages.`);
     return pages;
   }

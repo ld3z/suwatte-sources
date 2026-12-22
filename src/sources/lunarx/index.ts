@@ -121,10 +121,11 @@ export default class LunarX implements Delegate {
       `/api/novels/genres?genre=all&order=${feed.order}&page=${page}`
     );
     const items = (data.data?.novels ?? []).map(providerItem);
+    const totalPages = data.data?.total_pages;
     return {
       items,
       total: parseCount(data.data?.total_novels),
-      isLastPage: items.length === 0 || page >= (data.data?.total_pages ?? page),
+      isLastPage: items.length === 0 || (typeof totalPages === "number" && page >= totalPages),
     };
   }
 
@@ -210,15 +211,20 @@ export default class LunarX implements Delegate {
         }
       }
 
-      if (items.length > 0) {
-        const total = (dbRes?.total ?? 0) + (providerRes?.results?.result_count ?? 0);
-        return {
-          items,
-          total: total > 0 ? total : undefined,
-          isLastPage:
-            !providerRes?.results?.has_next_page ||
-            page >= (providerRes?.results?.total_pages ?? page),
-        };
+      if (items.length > 0 || dbRes) {
+        if (items.length > 0) {
+          const total = (dbRes?.total ?? 0) + (providerRes?.results?.result_count ?? 0);
+          return {
+            items,
+            total: total > 0 ? total : undefined,
+            isLastPage:
+              !providerRes?.results?.has_next_page ||
+              page >= (providerRes?.results?.total_pages ?? page),
+          };
+        }
+        // Both sources answered for this page but nothing was added: serve
+        // the database result instead of repeating the same search.
+        if (dbRes) return parseSearchResponse(dbRes, page);
       }
     }
 

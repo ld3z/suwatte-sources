@@ -135,7 +135,9 @@ function parseStatus(status?: string): ContentStatus {
  */
 export function toChapters(novel: NovelArchiveNovel): Chapter[] {
   const names = novel.chapter_names ?? [];
-  const total = Math.max(names.length, Number(novel.total_chapters) || 0);
+  // When names are present they define the addressable chapters; the reported
+  // total can be higher and would fabricate ids that don't map to /chapters/{id}.
+  const total = names.length > 0 ? names.length : Number(novel.total_chapters) || 0;
   const titles = Array.from({ length: total }, (_, i) => names[i]?.trim() || `Chapter ${i + 1}`);
   const numbers = resolveChapterNumbers(
     titles.map((title, i) => ({ title, position: i + 1 }))

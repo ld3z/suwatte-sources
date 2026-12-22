@@ -42,11 +42,14 @@ import {
   parseScriptRedirect,
 } from "./parsers";
 import { buildSearchPath, searchResultsScope } from "./search";
-import { CACHE_TTL, SourceCache } from "../../shared/cache";
+import { CACHE_TTL, SourceCache, stableKey } from "../../shared/cache";
 import { wait } from "./utils";
 
 const MAX_RATE_LIMIT_RETRIES = 2;
 const DEFAULT_RETRY_AFTER_SECONDS = 10;
+/** A chapter list page holds 100 rows; pagination links are sometimes omitted. */
+const CHAPTER_PAGE_SIZE = 100;
+const MAX_CHAPTER_PAGES = 50;
 
 export default class NovelFire implements Delegate {
   static info: SourceInfo = info;
@@ -142,8 +145,11 @@ export default class NovelFire implements Delegate {
       }
     }
 
-    const html = await this.fetchHtml(buildSearchPath(request, page));
-    return parseListing(html, searchResultsScope(request));
+    const key = `search:${stableKey({ ...request, page })}`;
+    return this.cache.cached(key, CACHE_TTL.search, async () => {
+      const html = await this.fetchHtml(buildSearchPath(request, page));
+      return parseListing(html, searchResultsScope(request));
+    });
   }
 
   // =========================== Content Details ============================
@@ -158,16 +164,40 @@ export default class NovelFire implements Delegate {
   async getChapters(contentId: string): Promise<Chapter[]> {
     const chaptersPath = `/novel/${contentId}/chapters`;
     const firstPage = await this.fetchHtml(chaptersPath);
-    const lastPage = parseLastChapterPage(firstPage);
+    let lastPage = parseLastChapterPage(firstPage);
 
-    const remainingPages = await Promise.all(
-      Array.from({ length: lastPage - 1 }, (_, i) =>
-        this.fetchHtml(`${chaptersPath}?page=${i + 2}`)
+    // Pagination links are occasionally missing even when more chapters exist.
+    // Probe forward while the first page is full, stopping at a short page or cap.
+    if (
+      lastPage === 1 &&
+      parseChapterPage(firstPage, contentId).length >= CHAPTER_PAGE_SIZE
+    ) {
+      for (let page = 2; page <= MAX_CHAPTER_PAGES; page++) {
+        try {
+          const html = await this.fetchHtml(`${chaptersPath}?page=${page}`);
+          lastPage = page;
+          if (parseChapterPage(html, contentId).length < CHAPTER_PAGE_SIZE) break;
+        } catch {
+          break;
+        }
+      }
+    }
+
+    // One slow/failed page must not discard the chapters from every other page.
+    const results = await Promise.allSettled(
+      Array.from({ length: Math.max(0, lastPage - 1) }, (_, i) =>
+        this.fetchHtmlWithRetry(`${chaptersPath}?page=${i + 2}`)
       )
     );
+    const pages = [firstPage];
+    for (const result of results) {
+      if (result.status === "fulfilled") pages.push(result.value);
+    }
 
-    const chapters = [firstPage, ...remainingPages]
+    const seen = new Set<string>();
+    const chapters = pages
       .flatMap((html) => parseChapterPage(html, contentId))
+      .filter((chapter) => !seen.has(chapter.id) && !!seen.add(chapter.id))
       .reverse();
     chapters.forEach((chapter, index) => {
       chapter.index = index;
@@ -182,10 +212,15 @@ export default class NovelFire implements Delegate {
     chapterId: string
   ): Promise<SourceChapterText> {
     let html = await this.fetchHtml(`/novel/${contentId}/${chapterId}`);
+    let body = parseChapterText(html);
     // Chapter pages may bounce to a mirror domain through a script redirect.
-    const redirect = parseChapterText(html) ? null : parseScriptRedirect(html);
-    if (redirect) html = await this.fetchHtml(redirect);
-    const body = parseChapterText(html);
+    if (!body) {
+      const redirect = parseScriptRedirect(html);
+      if (redirect) {
+        html = await this.fetchHtml(redirect);
+        body = parseChapterText(html);
+      }
+    }
     if (!body) {
       throw new ChapterUnavailableError(`Chapter text unavailable: ${bookUrl(contentId)}/${chapterId}`);
     }
@@ -198,6 +233,15 @@ export default class NovelFire implements Delegate {
   }
 
   // =============================== Helpers ===============================
+
+  /** Fetches a page, retrying it once if the first attempt fails. */
+  private async fetchHtmlWithRetry(path: string): Promise<string> {
+    try {
+      return await this.fetchHtml(path);
+    } catch {
+      return this.fetchHtml(path);
+    }
+  }
 
   /** Fetches a page, retrying when Cloudflare rate limits (about 27 requests per 10 seconds). */
   private async fetchHtml(path: string, attempt = 0): Promise<string> {

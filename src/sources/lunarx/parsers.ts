@@ -220,7 +220,14 @@ export function volumesToChapters(slug: string, volumes: VolumeItem[]): Chapter[
  */
 export function dbChaptersToChapters(slug: string, chapters: DbChapterItem[]): Chapter[] {
   const sorted = [...chapters].sort((a, b) => b.chapter - a.chapter);
-  return sorted.map((ch, index) => {
+  const seen = new Set<string>();
+  return sorted
+    .filter((ch) => {
+      if (seen.has(String(ch.chapter))) return false;
+      seen.add(String(ch.chapter));
+      return true;
+    })
+    .map((ch, index) => {
     return {
       id: String(ch.chapter),
       index,

@@ -216,7 +216,11 @@ export function toChapters(
   scanlators: Map<string, string>,
   contentId: string
 ): Chapter[] {
-  const sorted = [...rawChapters].sort(compareOldestFirst);
+  // Duplicate chapter ids would produce duplicate reader targets.
+  const seenIds = new Set<string>();
+  const sorted = [...rawChapters]
+    .sort(compareOldestFirst)
+    .filter((ch) => !seenIds.has(ch.id) && !!seenIds.add(ch.id));
   const numbers = resolveNumbersPerGroup(sorted);
 
   const chapters: Chapter[] = sorted.map((ch, idx) => {

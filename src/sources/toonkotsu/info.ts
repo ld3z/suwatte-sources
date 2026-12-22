@@ -4,7 +4,7 @@ import { BASE_URL } from "./constants";
 export const info: SourceInfo = {
   id: "en.ldez.toonkotsu",
   name: "Toonkotsu",
-  version: 2.0,
+  version: 2.1,
   website: BASE_URL,
   languages: ["en"],
   rating: ContentRating.MATURE,

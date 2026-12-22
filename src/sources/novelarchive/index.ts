@@ -19,7 +19,7 @@ import {
   SourceInfo,
 } from "@suwatte/toolchain";
 
-import { CACHE_TTL, SourceCache } from "../../shared/cache";
+import { CACHE_TTL, SourceCache, stableKey } from "../../shared/cache";
 import {
   BASE_URL,
   FEEDS,
@@ -164,8 +164,11 @@ export default class NovelArchive implements Delegate {
       }
     }
 
-    const path = buildSearchPath(request, page);
-    return parseListResponse(await this.fetchJson<NovelArchiveListResponse>(path), true);
+    const key = `search:${stableKey({ ...request, page })}`;
+    return this.cache.cached(key, CACHE_TTL.search, async () => {
+      const path = buildSearchPath(request, page);
+      return parseListResponse(await this.fetchJson<NovelArchiveListResponse>(path), true);
+    });
   }
 
   // =========================== Content Details ============================

@@ -18,7 +18,8 @@ import {
   SourceInfo,
 } from "@suwatte/toolchain";
 
-import { CACHE_TTL, SourceCache } from "../../shared/cache";
+import { CACHE_TTL, SourceCache, stableKey } from "../../shared/cache";
+import { mapWithConcurrency } from "../../shared/concurrency";
 import { BASE_URL, CLASS_OPTIONS, FEEDS, SORT_OPTIONS } from "./constants";
 import { info } from "./info";
 import {
@@ -135,10 +136,13 @@ export default class Dynasty implements Delegate {
       }
     }
 
-    const list = parseEntryList(
-      await this.fetchHtml(searchPathFromRequest(request, page))
-    );
-    return { ...list, items: await this.withCovers(list.items) };
+    const key = `search:${stableKey({ ...request, page })}`;
+    return this.htmlCache.cached(key, CACHE_TTL.search, async () => {
+      const list = parseEntryList(
+        await this.fetchHtml(searchPathFromRequest(request, page))
+      );
+      return { ...list, items: await this.withCovers(list.items) };
+    });
   }
 
   // =========================== Content Details =============================
@@ -186,22 +190,22 @@ export default class Dynasty implements Delegate {
 
   /**
    * Entry rows carry no images, so each item's cover is read from its own
-   * page. Failures leave the item coverless instead of dropping it.
+   * page. Requests are bounded to the client's rate-limit budget instead of
+   * launching a burst for the whole page. Failures leave the item coverless
+   * instead of dropping it or failing the list.
    */
   private async withCovers(items: Item[]): Promise<Item[]> {
-    return Promise.all(
-      items.map(async (item) => {
-        try {
-          const cover = parseCoverFromPage(
-            await this.fetchHtml(contentPath(item.id)),
-            item.id
-          );
-          return cover ? { ...item, coverImage: cover } : item;
-        } catch {
-          return item;
-        }
-      })
-    );
+    return mapWithConcurrency(items, 6, async (item) => {
+      try {
+        const cover = parseCoverFromPage(
+          await this.fetchHtml(contentPath(item.id)),
+          item.id
+        );
+        return cover ? { ...item, coverImage: cover } : item;
+      } catch {
+        return item;
+      }
+    });
   }
 
   private async fetchHtml(path: string): Promise<string> {

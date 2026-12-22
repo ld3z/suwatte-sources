@@ -135,9 +135,11 @@ function parseTagSections(novel: ChikariNovel): TagSection[] {
  * the real chapter number is read from the title.
  */
 export function toChapters(rawChapters: ChikariChapter[], slug: string): Chapter[] {
+  const seen = new Set<number>();
   const sorted = rawChapters
     .filter((ch) => typeof ch.number === "number")
-    .sort((a, b) => a.number - b.number);
+    .sort((a, b) => a.number - b.number)
+    .filter((ch) => !seen.has(ch.number) && !!seen.add(ch.number));
   const numbers = resolveChapterNumbers(
     sorted.map((ch) => ({ title: ch.title, position: ch.number }))
   );

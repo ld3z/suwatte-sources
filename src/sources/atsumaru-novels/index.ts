@@ -44,7 +44,7 @@ import {
   AtsumaruSearchResponse,
 } from "./types";
 
-import { CACHE_TTL, SourceCache } from "../../shared/cache";
+import { CACHE_TTL, SourceCache, stableKey } from "../../shared/cache";
 
 export default class AtsumaruNovels implements Delegate {
   static info: SourceInfo = info;
@@ -187,10 +187,13 @@ export default class AtsumaruNovels implements Delegate {
       }
     }
 
-    const { showAdult } = await loadPreferences();
-    const response = await this.client.get(buildSearchPath(request, page, showAdult));
-    const data = await response.json<AtsumaruSearchResponse>();
-    return parseSearchResponse(data, page);
+    const key = `search:${stableKey({ ...request, page })}`;
+    return this.cache.cached(key, CACHE_TTL.search, async () => {
+      const { showAdult } = await loadPreferences();
+      const response = await this.client.get(buildSearchPath(request, page, showAdult));
+      const data = await response.json<AtsumaruSearchResponse>();
+      return parseSearchResponse(data, page);
+    });
   }
 
   // =========================== Content Details ============================
@@ -258,6 +261,7 @@ export default class AtsumaruNovels implements Delegate {
   async onFormSubmitted(_id: string, data: any): Promise<void> {
     await savePreferences(data);
     this.cache.clearPrefix("feed:");
+    this.cache.clearPrefix("search:");
   }
 
   // =============================== Helpers ===============================
@@ -271,8 +275,9 @@ export default class AtsumaruNovels implements Delegate {
       const response = await this.client.get("/api/explore/availableFilters");
       return this.cache.set(key, await response.json<AtsumaruAvailableFilters>(), CACHE_TTL.options);
     } catch {
-      // Keep the static fallback options if the request fails.
-      return null;
+      // Keep the static fallback options if the request fails, and remember
+      // the failure so repeated searches do not refetch.
+      return this.cache.set(key, null, CACHE_TTL.options);
     }
   }
 
@@ -280,13 +285,18 @@ export default class AtsumaruNovels implements Delegate {
     const cached = this.scanlatorMapCache.get(contentId);
     if (cached) return cached;
 
-    const response = await this.client.get(`/api/manga/page?id=${contentId}`);
-    const data = await response.json<AtsumaruMangaPageResponse>();
-    const scanlators = new Map(
-      (data.mangaPage?.scanlators || []).map((s) => [s.id, s.name])
-    );
-    this.scanlatorMapCache.set(contentId, scanlators);
-    return scanlators;
+    try {
+      const response = await this.client.get(`/api/manga/page?id=${contentId}`);
+      const data = await response.json<AtsumaruMangaPageResponse>();
+      const scanlators = new Map(
+        (data.mangaPage?.scanlators || []).map((s) => [s.id, s.name])
+      );
+      this.scanlatorMapCache.set(contentId, scanlators);
+      return scanlators;
+    } catch {
+      // The scanlator map is decorative; chapters must still render.
+      return new Map();
+    }
   }
 }
 

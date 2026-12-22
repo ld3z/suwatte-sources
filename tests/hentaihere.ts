@@ -292,7 +292,22 @@ export async function testHentaiHere(): Promise<void> {
       throw new Error("Expected HentaiHere search results");
     }
 
-    const targetId = latest.items[0].id;
+    // The latest feed mixes video entries (episodes) with image galleries; the
+    // reader test needs one that actually has image chapters.
+    const candidates = [
+      ...latest.items.slice(0, 5),
+      ...mostRead.items.slice(0, 5),
+    ];
+    let targetId = candidates[0].id;
+    let readerChapters = await hentaihere.getChapters(targetId);
+    for (const candidate of candidates) {
+      const chapters = await hentaihere.getChapters(candidate.id);
+      if (chapters.some((chapter) => !chapter.id.startsWith("video:"))) {
+        targetId = candidate.id;
+        readerChapters = chapters;
+        break;
+      }
+    }
     const direct = await hentaihere.getSearchResults(
       { query: `#${targetId}` },
       1
@@ -302,18 +317,21 @@ export async function testHentaiHere(): Promise<void> {
     }
 
     const liveContent = await hentaihere.getContent(targetId);
-    const liveChapters = await hentaihere.getChapters(targetId);
-    const livePages = await hentaihere.getChapterPages(
-      targetId,
-      liveChapters[0].id
+    const imageChapter = readerChapters.find(
+      (chapter) => !chapter.id.startsWith("video:")
     );
-    if (
-      !liveContent.title ||
-      liveChapters.length === 0 ||
-      livePages.length === 0 ||
-      !livePages[0].url
-    ) {
-      throw new Error("Expected HentaiHere content and chapter pages");
+    if (!liveContent.title || readerChapters.length === 0) {
+      throw new Error("Expected HentaiHere content and chapters");
+    }
+    if (!imageChapter) {
+      console.log(
+        "Skipping HentaiHere reader checks: every sampled entry is a video."
+      );
+      return;
+    }
+    const livePages = await hentaihere.getChapterPages(targetId, imageChapter.id);
+    if (livePages.length === 0 || !livePages[0].url) {
+      throw new Error("Expected HentaiHere chapter pages");
     }
 
     const cdn = await fetch(livePages[0].url, {

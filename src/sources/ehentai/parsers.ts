@@ -429,9 +429,6 @@ export function parseGalleryPage(
   });
 
   const viewerUrls = parseViewerLinks(html);
-  if (!pageCount && viewerUrls.size > 0) {
-    pageCount = viewerUrls.size;
-  }
 
   let maxThumbPageIndex = 0;
   $("table.ptt a").each((_, a) => {
@@ -442,6 +439,12 @@ export function parseGalleryPage(
       if (idx > maxThumbPageIndex) maxThumbPageIndex = idx;
     }
   });
+
+  // Without a "Length" row the first thumb page only shows up to 40 images, so
+  // it undercounts larger galleries. Only use it when there is a single page.
+  if (!pageCount && maxThumbPageIndex === 0 && viewerUrls.size > 0) {
+    pageCount = viewerUrls.size;
+  }
 
   return {
     gid,
@@ -728,7 +731,23 @@ export function toContent(
 /** Parses `/s/{ptoken}/{gid}-{page}` HTML for its H@H image URL, fullimg link, and `nl` retry key. */
 export function parseReaderPage(html: string): ResolvedReaderImage {
   const $ = load(html);
-  const imgUrl = $("#img").attr("src")?.trim() ?? "";
+  const img = $("#img");
+  const srcset = img.attr("srcset")?.trim() ?? "";
+  const candidates = [
+    img.attr("src"),
+    img.attr("data-src"),
+    ...srcset
+      .split(",")
+      .map((entry) => entry.trim().split(/\s+/)[0] ?? "")
+      .filter(Boolean),
+  ]
+    .map((value) => value?.trim() ?? "")
+    .filter(Boolean);
+  // A 509 placeholder in `src` must not hide a real URL in a fallback attribute.
+  const imgUrl =
+    candidates.find((candidate) => !/\/509s?\.gif(?:\?|$)/i.test(candidate)) ??
+    candidates[0] ??
+    "";
   if (!imgUrl) {
     throw new Error("Could not locate page image on E-Hentai viewer page.");
   }

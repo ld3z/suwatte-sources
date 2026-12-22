@@ -11,7 +11,8 @@
     "typecheck": "tsrs --noEmit",
     "serve": "suwatte serve",
     "build": "suwatte build && node scripts/minify-stt.mjs",
-    "minify": "node scripts/minify-stt.mjs"
+    "minify": "node scripts/minify-stt.mjs",
+    "bump": "node scripts/bump-versions.mjs"
   },
   "keywords": [],
   "author": "",
@@ -31,6 +32,7 @@
     "tsrs": "7.1.0"
   },
   "devDependencies": {
+    "axios": "1.22.0",
     "esbuild": "^0.28.2",
     "tsx": "^4.23.16"
   }

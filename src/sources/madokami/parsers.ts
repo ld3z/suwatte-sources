@@ -12,7 +12,13 @@ import {
 import { load } from "cheerio/slim";
 
 import { BASE_URL, MATURE_GENRES, SUGGESTIVE_GENRES } from "./constants";
-import { absoluteUrl, nonEmpty, titleFromPath, toPath } from "./utils";
+import {
+  absoluteUrl,
+  nonEmpty,
+  normalizeHref,
+  titleFromPath,
+  toPath,
+} from "./utils";
 
 export const RECENT_SELECTOR =
   "table.mobile-files-table tbody tr td:nth-child(1) a:not([rel='nofollow'])";
@@ -97,16 +103,21 @@ export function parseChapters(html: string): Chapter[] {
   const $ = load(html);
   const seriesTitle = $("span.title[itemprop='name']").text().trim();
 
+  const seen = new Set<string>();
   const chapters = $(CHAPTER_SELECTOR)
     .toArray()
     .flatMap((el): Chapter[] => {
       const row = $(el).parent().parent();
-      const id = toPath($(el).attr("href") ?? "");
+      const id = normalizeHref($(el).attr("href") ?? "");
       if (!id.startsWith("/reader/")) return [];
 
       const fileName = row.find("td:first-child a").text().trim();
       const title = fileName.replace(FILE_EXTENSION, "") || undefined;
       const { number, volume } = parseChapterNumbers(fileName, seriesTitle);
+
+      const key = id;
+      if (seen.has(key)) return [];
+      seen.add(key);
 
       return [
         {
@@ -193,7 +204,12 @@ export function parsePages(html: string): ChapterPage[] {
     throw new ChapterUnavailableError("Invalid chapter data");
   }
 
-  const files: unknown[] = JSON.parse(filesJson);
+  let files: unknown[];
+  try {
+    files = JSON.parse(filesJson);
+  } catch {
+    throw new ChapterUnavailableError("Invalid chapter data");
+  }
   return files
     .map((file) => (typeof file === "string" ? file : ""))
     .filter(Boolean)

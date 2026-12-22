@@ -30,7 +30,7 @@ import {
   STATUS_OPTIONS,
   FeedDefinition,
 } from "./constants";
-import { CACHE_TTL, SourceCache } from "../../shared/cache";
+import { CACHE_TTL, SourceCache, stableKey } from "../../shared/cache";
 import { info } from "./info";
 import {
   novelUrl,
@@ -194,9 +194,12 @@ export default class Chikari implements Delegate {
       }
     }
 
-    const prefs = await loadPreferences();
-    const response = await this.client.get(buildSearchPath(request, page, prefs));
-    return parseListResponse(await response.json<ChikariNovelListResponse>(), page);
+    const key = `search:${stableKey({ ...request, page })}`;
+    return this.cache.cached(key, CACHE_TTL.search, async () => {
+      const prefs = await loadPreferences();
+      const response = await this.client.get(buildSearchPath(request, page, prefs));
+      return parseListResponse(await response.json<ChikariNovelListResponse>(), page);
+    });
   }
 
   // =========================== Content Details ============================
@@ -226,13 +229,26 @@ export default class Chikari implements Delegate {
       return response.json<ChikariChapterListResponse>();
     };
 
+    const fetchPageWithRetry = async (offset: number) => {
+      try {
+        return await fetchPage(offset);
+      } catch {
+        return fetchPage(offset);
+      }
+    };
+
     const first = await fetchPage(0);
     const pageCount = Math.ceil((first.total ?? 0) / CHAPTER_PAGE_LIMIT);
-    const rest = await Promise.all(
+    // A failed page must not discard the chapters from every other page.
+    const results = await Promise.allSettled(
       Array.from({ length: Math.max(0, pageCount - 1) }, (_, i) =>
-        fetchPage((i + 1) * CHAPTER_PAGE_LIMIT)
+        fetchPageWithRetry((i + 1) * CHAPTER_PAGE_LIMIT)
       )
     );
+    const rest: ChikariChapterListResponse[] = [];
+    for (const result of results) {
+      if (result.status === "fulfilled") rest.push(result.value);
+    }
 
     const rawChapters = [first, ...rest].flatMap((p) => p.items ?? []);
     const chapters = toChapters(rawChapters, contentId);
@@ -278,6 +294,7 @@ export default class Chikari implements Delegate {
     // Browse feeds embed the content preferences; drop them so the next
     // request reflects the new settings instead of a stale cached page.
     this.cache.clearPrefix("feed:");
+    this.cache.clearPrefix("search:");
   }
 
   // =============================== Helpers ===============================

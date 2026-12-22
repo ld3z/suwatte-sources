@@ -425,13 +425,14 @@ export default class EHentai implements Delegate {
         { length: gallery.totalThumbPages - 1 },
         (_, i) => i + 1
       );
-      const htmlPages = await Promise.all(
+      const results = await Promise.allSettled(
         extraIndices.map((p) =>
           this.fetchSiteHtml(`/g/${gid}/${token}/`, { p }, prefs)
         )
       );
-      for (const html of htmlPages) {
-        for (const [pageNum, url] of parseViewerLinks(html)) {
+      for (const result of results) {
+        if (result.status !== "fulfilled") continue;
+        for (const [pageNum, url] of parseViewerLinks(result.value)) {
           viewerUrls.set(pageNum, url);
         }
       }

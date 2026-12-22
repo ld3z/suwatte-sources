@@ -1,6 +1,7 @@
 import {
   Chapter,
   ChapterPage,
+  ChapterUnavailableError,
   Content,
   ContentRating,
   ContentStatus,
@@ -106,7 +107,17 @@ export function toItem(manga: MangaItem): Item {
 
 /** The API returns chapters oldest first; Suwatte wants the newest first. */
 export function toChapters(slug: string, chapters: SimpleChapter[] = []): Chapter[] {
-  return [...chapters].reverse().map((chapter, index) => ({
+  const seen = new Set<string>();
+  return [...chapters]
+    .reverse()
+    .filter((chapter) => {
+      // Duplicated numbers would produce duplicate chapter ids.
+      const id = String(chapter.number);
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    })
+    .map((chapter, index) => ({
     id: String(chapter.number),
     index,
     number: chapter.number >= 0 ? chapter.number : -1,
@@ -172,7 +183,15 @@ export function toContent(manga: MangaDetail): Content {
  * optional source code appended as a `?x=` query parameter.
  */
 export function toChapterPages(raw: string, source?: string | null): ChapterPage[] {
-  const payload = JSON.parse(raw) as PagePayload;
+  let payload: PagePayload;
+  try {
+    payload = JSON.parse(raw) as PagePayload;
+  } catch {
+    throw new ChapterUnavailableError("Invalid mangahub chapter page data");
+  }
+  if (!payload || typeof payload !== "object") {
+    throw new ChapterUnavailableError("Invalid mangahub chapter page data");
+  }
   const names = Array.isArray(payload.i)
     ? payload.i
     : Object.values(payload.i ?? {});

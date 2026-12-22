@@ -163,7 +163,7 @@ export function toChapters(editions: EditionChapters[], origin: string): Chapter
       const key =
         number == null
           ? `extra:${entry.id}`
-          : [team.toLowerCase(), language ?? "", volume ?? "", number].join("|");
+          : [team.toLowerCase(), language ?? "", volume ?? "", number, entry.id].join("|");
       if (seen.has(key)) continue;
       seen.add(key);
 

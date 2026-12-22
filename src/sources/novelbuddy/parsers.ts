@@ -159,17 +159,28 @@ function htmlToText(html: string): string {
 
 /** Converts the API chapter list (newest first) into Suwatte chapters. */
 export function toChapters(rawChapters: NovelBuddyChapter[], slug: string): Chapter[] {
-  return rawChapters.map((ch, index) => {
+  // Entries without any usable id cannot be opened in the reader.
+  const chapters = rawChapters.filter((ch) => ch.id || ch.slug);
+  return chapters.map((ch, index) => {
+    // Prefer the API number, then one parsed from the name, and only then the
+    // positional fallback (bounded by the filtered list length).
+    const fromName = parseChapterNumber(ch.name);
     const number =
-      typeof ch.number === "number" ? ch.number : parseChapterNumber(ch.name);
+      typeof ch.number === "number" && !isNaN(ch.number)
+        ? ch.number
+        : fromName !== null
+          ? fromName
+          : chapters.length - index;
+    // The reader API addresses chapters by slug, so it wins over the raw id.
+    const id = ch.slug || ch.id;
     return {
-      id: ch.slug,
+      id,
       index,
-      number: number ?? rawChapters.length - index,
+      number: isNaN(number) ? -1 : number,
       title: ch.name ? decodeEntities(ch.name) : undefined,
       language: "en",
       date: parseDate(ch.updated_at),
-      webUrl: `${novelUrl(slug)}/${ch.slug}`,
+      webUrl: `${novelUrl(slug)}/${id}`,
     };
   });
 }

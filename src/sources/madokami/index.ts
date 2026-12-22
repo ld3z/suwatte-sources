@@ -18,6 +18,7 @@ import {
 } from "@suwatte/toolchain";
 
 import { CACHE_TTL, SourceCache } from "../../shared/cache";
+import { mapWithConcurrency } from "../../shared/concurrency";
 import { BASE_URL, FEED_RECENT, LOGGED_OUT_MESSAGE, PAGE_SIZE } from "./constants";
 import { info } from "./info";
 import {
@@ -36,7 +37,7 @@ import {
   readCredentials,
   saveCredentials,
 } from "./settings";
-import { basicAuthHeader, detailsPath } from "./utils";
+import { basicAuthHeader, detailsPath, normalizeHref } from "./utils";
 
 /** Request context flag: the request carries its own credentials and handles 401 itself. */
 const VERIFY_LOGIN = "verifyLogin";
@@ -133,10 +134,11 @@ export default class Madokami implements Delegate {
   }
 
   async getChapterPages(_contentId: string, chapterId: string): Promise<ChapterPage[]> {
-    if (!chapterId.startsWith("/")) {
+    const path = normalizeHref(chapterId);
+    if (!path.startsWith("/")) {
       throw new ChapterUnavailableError("Refresh the chapter list");
     }
-    return parsePages(await this.fetchHtml(chapterId));
+    return parsePages(await this.fetchHtml(path));
   }
 
   async willRequestImage(request: NetworkRequest): Promise<NetworkRequest> {
@@ -214,12 +216,10 @@ export default class Madokami implements Delegate {
     const start = (page - 1) * PAGE_SIZE;
     const pageItems = items.slice(start, start + PAGE_SIZE);
 
-    const withCovers = await Promise.all(
-      pageItems.map(async (item) => ({
-        ...item,
-        coverImage: await this.fetchCover(item.id),
-      }))
-    );
+    const withCovers = await mapWithConcurrency(pageItems, 6, async (item) => ({
+      ...item,
+      coverImage: await this.fetchCover(item.id),
+    }));
 
     return {
       items: withCovers,
@@ -231,9 +231,7 @@ export default class Madokami implements Delegate {
   private async fetchCover(contentId: string): Promise<string | undefined> {
     try {
       // Uses the same cached HTML as getContent, so a detail page is fetched once.
-      const html = await this.fetchHtml(detailsPath(contentId), {
-        retries: { count: 2, delay: 1000 },
-      });
+      const html = await this.fetchHtml(detailsPath(contentId));
       return parseCover(html);
     } catch {
       return undefined;

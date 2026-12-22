@@ -353,9 +353,13 @@ export function parseDetailHtml(
     if (!value || !readPath) return;
     const text = decodeEntities($(el).text());
     const numberMatch = /chapter\s+(\d+)/i.exec(text);
+    const secondaryNumber =
+      /\/reader\/[^/]+\/(\d+)/i.exec(readPath)?.[1] ?? /(\d+)/.exec(value)?.[1];
     const number = numberMatch
       ? parseInt(numberMatch[1], 10)
-      : chapters.length + 1;
+      : secondaryNumber
+        ? parseInt(secondaryNumber, 10)
+        : chapters.length + 1;
     const chapterTitle = text
       .replace(/^chapter\s+\d+\s*[-–—:]\s*/i, "")
       .replace(/\s*\(latest\)\s*$/i, "")
@@ -366,6 +370,23 @@ export function parseDetailHtml(
       title: chapterTitle || `Chapter ${number}`,
       readPath,
       addedText: ($(el).attr("data-added") ?? "").trim() || undefined,
+    });
+  });
+
+  // Video entries list their chapters as episodes instead of reader pages.
+  // They are kept in the list (so details stay valid) but the image reader
+  // can't open them; `video:` ids make that explicit.
+  $("section#episodes ol li a[href*='/episode-']").each((_, el) => {
+    const href = ($(el).attr("href") ?? "").trim();
+    const episode = /episode-(\d+)/i.exec(href)?.[1];
+    if (!episode) return;
+    if (chapters.some((chapter) => chapter.id === `video:${episode}`)) return;
+    const title = decodeEntities($(el).text()).trim() || `Episode ${episode}`;
+    chapters.push({
+      id: `video:${episode}`,
+      number: Number(episode),
+      title,
+      readPath: href,
     });
   });
 
@@ -406,10 +427,14 @@ export function parseDetailHtml(
 
 export function parseReaderData(html: string): ReaderData | null {
   const match =
-    /<script[^>]+data-reader-data[^>]*>([\s\S]*?)<\/script>/i.exec(html);
+    /<script[^>]+data-reader-data[^>]*>([\s\S]*?)<\/script>/i.exec(html) ??
+    /window\.readerData\s*=\s*([\s\S]*?)\s*;?\s*(?:<\/script>|$)/i.exec(html) ??
+    /<script[^>]+type=["']application\/json["'][^>]*>([\s\S]*?)<\/script>/i.exec(
+      html
+    );
   if (!match) return null;
   try {
-    const raw = JSON.parse(match[1]) as {
+    const raw = JSON.parse(match[1].trim()) as {
       images?: unknown;
       avif?: unknown;
       title?: unknown;

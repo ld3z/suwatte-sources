@@ -367,23 +367,32 @@ export default class HentaiFox implements Delegate {
   }
 
   private async fetchSidebar(type: string) {
-    const csrf = await this.ensureCsrf();
-    if (!this.sessionId) {
-      throw new Error("Could not obtain HentaiFox session cookie for rankings.");
-    }
-    const response = await this.client.post(
-      "/includes/sidebar.php",
-      `type=${encodeURIComponent(type)}`,
-      {
+    const postSidebar = (csrf: string, sessionId: string) =>
+      this.client.post("/includes/sidebar.php", `type=${encodeURIComponent(type)}`, {
         headers: {
           "X-Requested-With": "XMLHttpRequest",
           "X-Csrf-Token": csrf,
           "Content-Type": "application/x-www-form-urlencoded",
           Referer: `${BASE_URL}/`,
         },
-        cookies: [{ name: "PHPSESSID", value: this.sessionId }],
+        cookies: [{ name: "PHPSESSID", value: sessionId }],
+      });
+
+    const csrf = await this.ensureCsrf();
+    if (!this.sessionId) {
+      throw new Error("Could not obtain HentaiFox session cookie for rankings.");
+    }
+    let response = await postSidebar(csrf, this.sessionId);
+    if (!response.ok && response.status === 403) {
+      // Stale session/CSRF: refresh once and retry with the new pair.
+      this.csrfToken = undefined;
+      this.sessionId = undefined;
+      const refreshed = await this.ensureCsrf();
+      if (!this.sessionId) {
+        throw new Error("Could not obtain HentaiFox session cookie for rankings.");
       }
-    );
+      response = await postSidebar(refreshed, this.sessionId);
+    }
     return parseSidebarHtml(await response.text());
   }
 

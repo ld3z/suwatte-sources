@@ -21,7 +21,7 @@ import {
   ToggleFilter,
 } from "@suwatte/toolchain";
 
-import { CACHE_TTL, SourceCache } from "../../shared/cache";
+import { CACHE_TTL, SourceCache, stableKey } from "../../shared/cache";
 import {
   API_URL,
   BASE_URL,
@@ -141,8 +141,11 @@ export default class NovelBuddy implements Delegate {
       }
     }
 
-    const path = buildSearchPath(request, page);
-    return parseListResponse(await this.fetchData<NovelBuddySearchResponse>(path));
+    const key = `search:${stableKey({ ...request, page })}`;
+    return this.cache.cached(key, CACHE_TTL.search, async () => {
+      const path = buildSearchPath(request, page);
+      return parseListResponse(await this.fetchData<NovelBuddySearchResponse>(path));
+    });
   }
 
   // =========================== Content Details ============================

@@ -15,6 +15,18 @@ export function toPath(href: string): string {
   return href.startsWith(BASE_URL) ? href.slice(BASE_URL.length) : href;
 }
 
+/** Normalizes any href (absolute, protocol-relative, or site-relative) to a pathname. */
+export function normalizeHref(href: string): string {
+  if (!href) return "";
+  if (href.startsWith(BASE_URL)) return href.slice(BASE_URL.length) || "/";
+  // Absolute hrefs from another host (e.g. a mirror) keep their path only.
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^/?#]*/.test(href)) {
+    const path = href.replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^/?#]*/, "");
+    return path.startsWith("/") ? path : `/${path}`;
+  }
+  return href;
+}
+
 export function safeDecode(segment: string): string {
   try {
     return decodeURIComponent(segment);

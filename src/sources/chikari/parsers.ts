@@ -25,7 +25,7 @@ export function seriesUrl(slug: string): string {
 
 /** Extracts a series slug from a pasted `chikari.moe/series/{slug}` URL. */
 export function parseDeepLinkSlug(query: string): string | null {
-  const match = query.match(/chikari\.moe\/series\/([a-z0-9_-]+)/i);
+  const match = query.match(/(?:chikari\.moe\/)?series\/([a-z0-9_-]+)/i);
   return match ? match[1] : null;
 }
 
@@ -219,7 +219,7 @@ export function toChapters(rawChapters: ChikariChapter[], slug: string): Chapter
     .filter((ch) => typeof ch.number === "number")
     .sort((a, b) => b.number - a.number);
 
-  const chapters: Chapter[] = sorted.flatMap((ch) => {
+  const all: Chapter[] = sorted.flatMap((ch) => {
     const base = {
       number: ch.number,
       volume: parseVolume(ch.volume),
@@ -240,6 +240,10 @@ export function toChapters(rawChapters: ChikariChapter[], slug: string): Chapter
       providers: [{ id: scan.slug, name: scan.name, links: [] }],
     }));
   });
+
+  // Duplicate scan rows would produce duplicate chapter ids.
+  const seen = new Set<string>();
+  const chapters: Chapter[] = all.filter((ch) => !seen.has(ch.id) && !!seen.add(ch.id));
 
   chapters.forEach((ch, idx) => {
     ch.index = idx;

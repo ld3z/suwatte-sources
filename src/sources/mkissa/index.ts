@@ -22,6 +22,7 @@ import {
 } from "@suwatte/toolchain";
 
 import { CACHE_TTL, SourceCache } from "../../shared/cache";
+import { mapWithConcurrency } from "../../shared/concurrency";
 import { MkissaApi } from "./api";
 import {
   API_HASH,
@@ -59,6 +60,8 @@ import { ChapterPages, CommunityRail, Manga, MangaList, PopularEntry } from "./t
 const DETAIL_CACHE_MS = 60_000;
 const DETAIL_CACHE_SIZE = 12;
 const CHAPTER_PAGE_LIMIT = 100;
+/** Upper bound on the parallel signed requests for extra page groups. */
+const MAX_CHAPTER_PAGE_REQUESTS = 8;
 
 type SearchFilters = {
   genres?: { include?: string[]; exclude?: string[] };
@@ -288,24 +291,32 @@ export default class Mkissa implements Delegate {
     const first = toChapterPages(contentId, chapterId, groups);
     if (!first.length) throw new Error(`No images available for chapter ${chapter}.`);
     // Page offsets are independent; fetching them together avoids one
-    // round-trip per 100 pages on long chapters.
+    // round-trip per page on long chapters. Bounded concurrency and per
+    // request error isolation so one bad page cannot discard the rest.
     const total = pages?.pageInfo?.total ?? 1;
-    if (total > 1) {
-      const extras = await Promise.all(
-        Array.from({ length: total - 1 }, (_, i) =>
-          this.api.querySigned<{ chapterPages?: ChapterPages }>(
+    const extraCount = Math.max(0, Math.min(total - 1, MAX_CHAPTER_PAGE_REQUESTS));
+    const extras = await mapWithConcurrency(
+      Array.from({ length: extraCount }, (_, i) => i),
+      4,
+      async (i) => {
+        try {
+          return await this.api.querySigned<{ chapterPages?: ChapterPages }>(
             API_HASH.chapterPages,
             {
               mangaId: contentId,
               translationType: type,
               chapterString: chapter,
               limit: CHAPTER_PAGE_LIMIT,
-              offset: i + 1,
+              offset: i * CHAPTER_PAGE_LIMIT,
             }
-          )
-        )
-      );
-      for (const extra of extras) {
+          );
+        } catch {
+          return null;
+        }
+      }
+    );
+    for (const extra of extras) {
+      if (extra) {
         first.push(...toChapterPages(contentId, chapterId, extra.chapterPages?.edges ?? []));
       }
     }

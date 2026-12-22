@@ -408,10 +408,13 @@ function sourceName(key: string, occurrence: number, uploads: number): string | 
  */
 export function parseChapters(html: string): Chapter[] {
   const payload = flightData(html);
-  const groupsAt = payload.indexOf('"groups":[{');
-  const groupsJson = groupsAt >= 0 ? sliceJson(payload, groupsAt + '"groups":'.length) : undefined;
+  const groupsMatch = /"groups"\s*:\s*\[/.exec(payload);
+  const groupsJson =
+    groupsMatch !== null
+      ? sliceJson(payload, payload.indexOf("[", groupsMatch.index))
+      : undefined;
   if (groupsJson) {
-    const sourcesAt = payload.indexOf('"sources":{', groupsAt);
+    const sourcesAt = payload.indexOf('"sources":{', groupsMatch?.index ?? 0);
     const sourcesJson =
       sourcesAt >= 0 ? sliceJson(payload, sourcesAt + '"sources":'.length) : undefined;
     try {
@@ -451,10 +454,13 @@ export function parseChapters(html: string): Chapter[] {
           } satisfies Chapter;
         });
       });
-      chapters.forEach((chapter, index) => {
+      // A duplicated variant (same upload id) must not produce a duplicate chapter.
+      const seenIds = new Set<string>();
+      const unique = chapters.filter((chapter) => !seenIds.has(chapter.id) && !!seenIds.add(chapter.id));
+      unique.forEach((chapter, index) => {
         chapter.index = index;
       });
-      if (chapters.length) return chapters;
+      if (unique.length) return unique;
     } catch {
       // Fall back to the visible rows if the payload cannot be read.
     }

@@ -93,6 +93,8 @@ export default class HentaiHere implements Delegate {
   >();
   /** Listing/search results by route + preferences. */
   private listingCache = new SourceCache();
+  /** Reader HTML by chapter path, so reopening a chapter avoids a refetch. */
+  private pagesCache = new SourceCache();
 
   getConfiguration(): SourceConfiguration {
     return { imageReferer: HOME_URL };
@@ -254,13 +256,19 @@ export default class HentaiHere implements Delegate {
     chapterId: string
   ): Promise<ChapterPage[]> {
     const id = this.normalizeId(contentId);
-    const [response, prefs] = await Promise.all([
-      this.client.get(
-        `/reader/${encodeURIComponent(id)}/${encodeURIComponent(chapterId)}/page-1`
+    if (chapterId.startsWith("video:")) {
+      throw new ChapterUnavailableError(
+        `Video episodes are not supported by the image reader: ${galleryUrl(id)}`
+      );
+    }
+    const chapterPath = `/reader/${encodeURIComponent(id)}/${encodeURIComponent(chapterId)}/page-1`;
+    const [html, prefs] = await Promise.all([
+      this.pagesCache.cached(`reader:${chapterPath}`, CACHE_TTL.pages, async () =>
+        (await this.client.get(chapterPath)).text()
       ),
       loadPreferences(),
     ]);
-    const data = parseReaderData(await response.text());
+    const data = parseReaderData(html);
     const pages = data ? toChapterPages(data, prefs.imageFormat) : [];
     if (pages.length === 0) {
       throw new ChapterUnavailableError(

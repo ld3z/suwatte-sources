@@ -323,7 +323,9 @@ export async function testDynasty(): Promise<void> {
     "| oldest:",
     nettlesChapters.at(-1)?.number
   );
-  if (nettlesChapters.length < 10 || nettlesChapters[0].number !== 10) {
+  const numbered = nettlesChapters.filter((c) => !c.isSpecial).map((c) => c.number);
+  const newestFirst = numbered.every((n, i) => i === 0 || numbered[i - 1] > n);
+  if (nettlesChapters.length < 10 || !newestFirst || numbered[0] < 10) {
     throw new Error("Expected Dynasty series chapters newest-first");
   }
   const nettlesOldest = [...nettlesChapters].reverse().find((c) => !c.isSpecial);

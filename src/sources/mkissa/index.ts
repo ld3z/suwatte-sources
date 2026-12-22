@@ -3,6 +3,7 @@
 import {
   Chapter,
   ChapterPage,
+  ChapterUnavailableError,
   Content,
   Delegate,
   HomePage,
@@ -21,7 +22,8 @@ import {
   UIForm,
 } from "@suwatte/toolchain";
 
-import { CACHE_TTL, SourceCache } from "../../shared/cache";
+import { CACHE_TTL, SourceCache, stableKey } from "../../shared/cache";
+import { AccumulatorPool } from "../../shared/accumulator";
 import { mapWithConcurrency } from "../../shared/concurrency";
 import { MkissaApi } from "./api";
 import {
@@ -90,6 +92,9 @@ export default class Mkissa implements Delegate {
   private api = new MkissaApi(this.client);
   private detailCache = new Map<string, { at: number; promise: Promise<Manga | null> }>();
   private genreCache = new SourceCache();
+  /** Walked-once results for filtered feeds, shared between pages. */
+  private popularAccumulators = new AccumulatorPool<Item>(CACHE_TTL.feed);
+  private browseAccumulators = new AccumulatorPool<Manga>(CACHE_TTL.feed);
 
   getConfiguration(): SourceConfiguration {
     return { imageReferer: `${BASE_URL}/` };
@@ -103,6 +108,8 @@ export default class Mkissa implements Delegate {
 
   async onFormSubmitted(_id: string, data: Record<string, unknown>): Promise<void> {
     await savePreferences(data);
+    this.popularAccumulators.clear();
+    this.browseAccumulators.clear();
   }
 
   async willRequestImage(request: NetworkRequest): Promise<NetworkRequest> {
@@ -287,9 +294,9 @@ export default class Mkissa implements Delegate {
     );
     const pages = data.chapterPages;
     const groups = pages?.edges ?? [];
-    if (!groups.length) throw new Error(`No pages available for chapter ${chapter}.`);
+    if (!groups.length) throw new ChapterUnavailableError(`No pages available for chapter ${chapter}.`);
     const first = toChapterPages(contentId, chapterId, groups);
-    if (!first.length) throw new Error(`No images available for chapter ${chapter}.`);
+    if (!first.length) throw new ChapterUnavailableError(`No images available for chapter ${chapter}.`);
     // Page offsets are independent; fetching them together avoids one
     // round-trip per page on long chapters. Bounded concurrency and per
     // request error isolation so one bad page cannot discard the rest.
@@ -330,41 +337,46 @@ export default class Mkissa implements Delegate {
     prefs: Preferences
   ): Promise<PagedItemList> {
     const start = (page - 1) * POPULAR_SIZE;
-    const matches: Item[] = [];
-    const seen = new Set<string>();
-    let sourcePage = 1;
-    let total = 0;
+    const state = this.popularAccumulators.get(`popular:${stableKey(prefs)}`);
+    const seen = new Set(state.items.map((item) => item.id));
 
-    while (matches.length <= start + POPULAR_SIZE) {
-      const data = await this.api.query<{
-        queryPopular?: { total?: number; recommendations?: PopularEntry[] } | null;
-      }>(API_HASH.popular, {
-        type: "manga",
-        size: POPULAR_SIZE,
-        dateRange: 1,
-        page: sourcePage,
-        allowAdult: prefs.allowAdult,
-        allowUnknown: prefs.allowUnknown,
-      });
-      const result = data.queryPopular;
-      const rawItems = (result?.recommendations ?? [])
-        .map(toPopularItem)
-        .filter((item): item is NonNullable<typeof item> => Boolean(item));
-      total = result?.total ?? total;
-      if (!rawItems.length) break;
+    await state.extend(
+      () => state.items.length <= start + POPULAR_SIZE,
+      async () => {
+        const data = await this.api.query<{
+          queryPopular?: { total?: number; recommendations?: PopularEntry[] } | null;
+        }>(API_HASH.popular, {
+          type: "manga",
+          size: POPULAR_SIZE,
+          dateRange: 1,
+          page: state.offset + 1,
+          allowAdult: prefs.allowAdult,
+          allowUnknown: prefs.allowUnknown,
+        });
+        const result = data.queryPopular;
+        const rawItems = (result?.recommendations ?? [])
+          .map(toPopularItem)
+          .filter((item): item is NonNullable<typeof item> => Boolean(item));
+        state.count = result?.total ?? state.count;
+        if (!rawItems.length) return false;
 
-      const filtered = await this.filterItemsByExcludedGenres(rawItems, prefs.excludeGenres);
-      for (const item of filtered) {
-        if (seen.has(item.id)) continue;
-        seen.add(item.id);
-        matches.push(item);
+        const filtered = await this.filterItemsByExcludedGenres(rawItems, prefs.excludeGenres);
+        for (const item of filtered) {
+          if (seen.has(item.id)) continue;
+          seen.add(item.id);
+          state.items.push(item);
+        }
+        state.offset += 1;
+        return state.count > 0 ? state.offset * POPULAR_SIZE < state.count : true;
       }
-      if (total > 0 && sourcePage * POPULAR_SIZE >= total) break;
-      sourcePage += 1;
-    }
+    );
 
-    const items = matches.slice(start, start + POPULAR_SIZE);
-    return { items, total, isLastPage: matches.length <= start + POPULAR_SIZE };
+    const items = state.items.slice(start, start + POPULAR_SIZE);
+    return {
+      items,
+      total: state.count,
+      isLastPage: state.items.length <= start + POPULAR_SIZE,
+    };
   }
 
   private async filterItemsByExcludedGenres(items: Item[], genres: string[]): Promise<Item[]> {
@@ -439,27 +451,34 @@ export default class Mkissa implements Delegate {
 
     const excluded = new Set(args.excludeGenres.map((genre) => genre.toLocaleLowerCase()));
     const start = (page - 1) * PAGE_SIZE;
-    const matches: Manga[] = [];
-    let total = 0;
-    let sourcePage = 1;
-    while (matches.length <= start + PAGE_SIZE) {
-      const data = await this.api.query<{ mangas?: MangaList }>(API_HASH.browse, {
-        search, limit: PAGE_SIZE, page: sourcePage, translationType: "sub",
-      });
-      const list = data.mangas ?? {};
-      const rows = (list.edges ?? []).filter((manga): manga is Manga => Boolean(manga?._id));
-      total = list.pageInfo?.total ?? 0;
-      if (rows.length === 0) break;
-      matches.push(...rows.filter((manga) =>
-        !(manga.genres ?? []).some((genre) => excluded.has(genre.toLocaleLowerCase()))
-      ));
-      sourcePage += 1;
-      if (total > 0 && (sourcePage - 1) * PAGE_SIZE >= total) break;
-    }
-    const items = matches.slice(start, start + PAGE_SIZE).map(toItem);
+    const state = this.browseAccumulators.get(`browse:${stableKey(args)}`);
+    await state.extend(
+      () => state.items.length <= start + PAGE_SIZE,
+      async () => {
+        const data = await this.api.query<{ mangas?: MangaList }>(API_HASH.browse, {
+          search,
+          limit: PAGE_SIZE,
+          page: state.offset + 1,
+          translationType: "sub",
+        });
+        const list = data.mangas ?? {};
+        const rows = (list.edges ?? []).filter((manga): manga is Manga => Boolean(manga?._id));
+        state.count = list.pageInfo?.total ?? state.count;
+        if (rows.length === 0) return false;
+        state.items.push(
+          ...rows.filter(
+            (manga) =>
+              !(manga.genres ?? []).some((genre) => excluded.has(genre.toLocaleLowerCase()))
+          )
+        );
+        state.offset += 1;
+        return state.count > 0 ? state.offset * PAGE_SIZE < state.count : true;
+      }
+    );
+    const items = state.items.slice(start, start + PAGE_SIZE).map(toItem);
     return {
       items,
-      isLastPage: matches.length <= start + PAGE_SIZE,
+      isLastPage: state.items.length <= start + PAGE_SIZE,
     };
   }
 

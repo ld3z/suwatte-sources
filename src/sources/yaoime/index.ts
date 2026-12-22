@@ -209,7 +209,7 @@ export default class YaoiMe implements Delegate {
       );
       if (hashes.length) return hashes;
     } catch {
-      if (refresh) throw new Error("Could not decrypt the page list.");
+      if (refresh) throw new ChapterUnavailableError("Could not decrypt the page list.");
     }
     if (!refresh) return this.decryptSealedPages(reader, true);
     return [];
@@ -236,6 +236,6 @@ export default class YaoiMe implements Delegate {
         return key;
       }
     }
-    throw new Error("The site's reader script no longer carries a page-list key.");
+    throw new ChapterUnavailableError("The site's reader script no longer carries a page-list key.");
   }
 }

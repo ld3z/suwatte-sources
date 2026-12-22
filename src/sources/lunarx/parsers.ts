@@ -10,6 +10,7 @@ import {
 } from "@suwatte/toolchain";
 
 import { BASE_URL, titleCase } from "./constants";
+import { normalizeChapters } from "../../shared/chapters";
 import {
   DbChapterItem,
   DbNovel,
@@ -219,25 +220,17 @@ export function volumesToChapters(slug: string, volumes: VolumeItem[]): Chapter[
  * Converts Lunar site-uploaded database chapters into chapters (newest first).
  */
 export function dbChaptersToChapters(slug: string, chapters: DbChapterItem[]): Chapter[] {
-  const sorted = [...chapters].sort((a, b) => b.chapter - a.chapter);
-  const seen = new Set<string>();
-  return sorted
-    .filter((ch) => {
-      if (seen.has(String(ch.chapter))) return false;
-      seen.add(String(ch.chapter));
-      return true;
-    })
-    .map((ch, index) => {
-    return {
+  return normalizeChapters(
+    chapters.map((ch) => ({
       id: String(ch.chapter),
-      index,
+      index: 0,
       number: ch.chapter,
       title: ch.chapter_title?.trim() || `Chapter ${ch.chapter}`,
       language: ch.language || "en",
       date: ch.uploaded_at ? new Date(ch.uploaded_at) : undefined,
       webUrl: `${novelUrl(slug)}/${ch.chapter}`,
-    };
-  });
+    }))
+  );
 }
 
 // ============================== Chapter Text ==============================

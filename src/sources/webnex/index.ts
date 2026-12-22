@@ -27,6 +27,7 @@ import {
   CHAPTER_PAGE_CONCURRENCY,
   FEEDS,
   HOME_URL,
+  MAX_CHAPTER_PAGES,
   USER_AGENT,
 } from "./constants";
 import { info } from "./info";
@@ -245,9 +246,23 @@ export default class Webnex implements Delegate {
       const firstPage = await this.fetchSeriesPage(id, prefs, safeMode, cookies);
       const allRows: ParsedChapterRow[] = [...firstPage.chapters];
 
-      if (firstPage.totalChapterPages > 1) {
+      // Numeric pagination links are the usual page count, but a Next-only
+      // pagination leaves them out. Cross-check with the declared chapter count
+      // so a long series is not silently truncated to its first page.
+      let totalPages = firstPage.totalChapterPages;
+      const chapterCount = firstPage.detail.chapterCount ?? 0;
+      if (
+        totalPages === 1 &&
+        chapterCount > firstPage.chapters.length &&
+        firstPage.chapters.length > 0
+      ) {
+        const estimated = Math.ceil(chapterCount / firstPage.chapters.length);
+        totalPages = Math.min(MAX_CHAPTER_PAGES, Math.max(1, estimated));
+      }
+
+      if (totalPages > 1) {
         const remainingPages = Array.from(
-          { length: firstPage.totalChapterPages - 1 },
+          { length: totalPages - 1 },
           (_, i) => i + 2
         );
         const pageRows: ParsedChapterRow[][] = new Array(remainingPages.length);

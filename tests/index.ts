@@ -29,6 +29,7 @@ import { testMkissa } from "./mkissa";
 import { testXComic } from "./xcomic";
 import { testWebnex } from "./webnex";
 import { testBunkobon } from "./bunkobon";
+import { testShared } from "./shared";
 
 async function main(): Promise<void> {
   const keepAlive = setInterval(() => {}, 1000);
@@ -60,6 +61,7 @@ async function main(): Promise<void> {
     await testXComic();
     await testWebnex();
     await testBunkobon();
+    await testShared();
 
     console.log("\nAll tests passed successfully for all runners!");
   } finally {

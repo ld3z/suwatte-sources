@@ -3,6 +3,7 @@
 import {
   Chapter,
   ChapterPage,
+  ChapterUnavailableError,
   Content,
   Delegate,
   HomePage,
@@ -424,10 +425,10 @@ export default class Toonkotsu implements Delegate {
     const chapters = (await this.getChapterList(contentId)).chapters;
     const chapter = chapters.find((entry) => entry.id === chapterId);
     if (!chapter) {
-      throw new Error(`Toonkotsu has no chapter ${chapterId} for ${contentId}.`);
+      throw new ChapterUnavailableError(`Toonkotsu has no chapter ${chapterId} for ${contentId}.`);
     }
     const pages = toChapterPages(chapterId, chapterPageCount(chapter));
-    if (!pages.length) throw new Error(`Chapter ${chapterId} has no pages.`);
+    if (!pages.length) throw new ChapterUnavailableError(`Chapter ${chapterId} has no pages.`);
     return pages;
   }
 

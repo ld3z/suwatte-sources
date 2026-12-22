@@ -580,7 +580,7 @@ export default class XComic implements Delegate {
     // The total can overcount (stale paging data), so only an empty list with a
     // known total is an error.
     if (entries.length === 0 && total > 0) {
-      throw new Error(`xComic sent no chapters for ${contentId} (expected ${total}).`);
+      throw new ChapterUnavailableError(`xComic sent no chapters for ${contentId} (expected ${total}).`);
     }
     return entries;
   }

@@ -12,6 +12,7 @@
  *   node scripts/bump-versions.mjs --set 2.0  # set every runner to one version
  */
 import { readdir, readFile, writeFile } from "node:fs/promises";
+import { execSync } from "node:child_process";
 import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -22,6 +23,7 @@ const VERSION_RE = /^(\s*)version:\s*(\d+)\.(\d+)(\s*,?)/m;
 
 const args = process.argv.slice(2);
 const dryRun = args.includes("--dry-run");
+const changedOnly = args.includes("--changed");
 const setIndex = args.findIndex((arg) => arg === "--set" || arg === "--to");
 const target = setIndex >= 0 ? args[setIndex + 1] : undefined;
 
@@ -43,9 +45,25 @@ function nextVersion(major, minor) {
   return { major, minor: minor + 1 };
 }
 
+/** Source directories with uncommitted changes, when --changed is passed. */
+function changedSources() {
+  const output = execSync("git status --porcelain -- src/sources", {
+    cwd: root,
+    encoding: "utf8",
+  });
+  const names = new Set();
+  for (const line of output.split(/\r?\n/)) {
+    const match = /\ssrc\/sources\/([^/]+)\//.exec(line);
+    if (match) names.add(match[1]);
+  }
+  return names;
+}
+
+const only = changedOnly ? changedSources() : null;
 const entries = (await readdir(sourcesDir, { withFileTypes: true }))
   .filter((entry) => entry.isDirectory())
   .map((entry) => entry.name)
+  .filter((name) => !only || only.has(name))
   .sort();
 
 const changes = [];

@@ -10,6 +10,7 @@ import {
   TagSection,
 } from "@suwatte/toolchain";
 import { BASE_URL, COVER_ORIGIN, PAGE_ORIGIN } from "./constants";
+import { normalizeChapters } from "../../shared/chapters";
 import {
   CommunityRail,
   DatePart,
@@ -269,11 +270,7 @@ export function toChapters(manga: Manga): Chapter[] {
   };
   add(manga.availableChaptersDetail?.sub, "sub");
   add(manga.availableChaptersDetail?.raw, "raw");
-  chapters.sort((a, b) => b.number - a.number);
-  chapters.forEach((ch, idx) => {
-    ch.index = idx;
-  });
-  return chapters;
+  return normalizeChapters(chapters);
 }
 
 export function toChapterPages(

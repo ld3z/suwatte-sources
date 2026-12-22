@@ -3,6 +3,7 @@
 import {
   Chapter,
   ChapterPage,
+  ChapterUnavailableError,
   Content,
   Delegate,
   HomePage,
@@ -22,6 +23,7 @@ import {
 } from "@suwatte/toolchain";
 
 import { CACHE_TTL, SourceCache, stableKey } from "../../shared/cache";
+import { AccumulatorPool } from "../../shared/accumulator";
 import { graphql } from "./api";
 import {
   ADULT_GENRE_SLUGS,
@@ -123,6 +125,7 @@ export default class MangaHub implements Delegate {
   async onFormSubmitted(_id: string, data: Record<string, unknown>): Promise<void> {
     await savePreferences(data);
     this.cache.clearPrefix("search:");
+    this.accumulatedSearches.clear();
   }
 
   // =============================== Home Page ===============================
@@ -284,7 +287,7 @@ export default class MangaHub implements Delegate {
   async getChapterPages(contentId: string, chapterId: string): Promise<ChapterPage[]> {
     const number = Number(chapterId);
     if (!Number.isFinite(number)) {
-      throw new Error(`Invalid chapter number: ${chapterId}`);
+      throw new ChapterUnavailableError(`Invalid chapter number: ${chapterId}`);
     }
     const data = await graphql<{ chapter: ChapterDetail | null }>(
       this.client,
@@ -293,12 +296,12 @@ export default class MangaHub implements Delegate {
     );
     const chapter = data.chapter;
     if (!chapter) {
-      throw new Error(
+      throw new ChapterUnavailableError(
         `Chapter ${chapterId} is unavailable: ${BASE_URL}/chapter/${contentId}/chapter-${chapterId}`
       );
     }
     if (chapter.pages.startsWith("enc:v1:")) {
-      throw new Error(
+      throw new ChapterUnavailableError(
         "MangaHub returned an encrypted chapter. Open the chapter on the website to read it."
       );
     }
@@ -350,32 +353,37 @@ export default class MangaHub implements Delegate {
     if (args.excludeGenres?.length) {
       const excluded = new Set(args.excludeGenres.map((genre) => genre.toLocaleLowerCase()));
       const start = (page - 1) * PAGE_SIZE;
-      const matches: MangaItem[] = [];
-      let offset = 0;
-      let count = 0;
-      while (matches.length <= start + PAGE_SIZE) {
-        const data = await graphql<{ search: MangaList }>(this.client, SEARCH_QUERY, {
-          q: args.q ?? "",
-          mod: args.mod,
-          genre: args.genre ?? "",
-          status: args.status ?? null,
-          hideNSFW: args.hideNSFW ?? true,
-          hideYaoi: args.hideYaoi ?? true,
-          alt: args.alt ?? false,
-          limit: PAGE_SIZE,
-          offset,
-        });
-        const rows = data.search?.rows ?? [];
-        count = data.search?.count ?? 0;
-        if (!rows.length) break;
-        matches.push(...rows.filter((manga) =>
-          !(manga.genres ?? "").split(",").some((genre) => excluded.has(genre.trim().toLocaleLowerCase()))
-        ));
-        offset += rows.length;
-        if (offset >= count) break;
-      }
-      const items = matches.slice(start, start + PAGE_SIZE).map(toItem);
-      return { items, total: count, isLastPage: matches.length <= start + PAGE_SIZE };
+      const state = this.accumulatedSearches.get(`search:${stableKey(args)}`);
+      await state.extend(
+        () => state.items.length <= start + PAGE_SIZE,
+        async () => {
+          const data = await graphql<{ search: MangaList }>(this.client, SEARCH_QUERY, {
+            q: args.q ?? "",
+            mod: args.mod,
+            genre: args.genre ?? "",
+            status: args.status ?? null,
+            hideNSFW: args.hideNSFW ?? true,
+            hideYaoi: args.hideYaoi ?? true,
+            alt: args.alt ?? false,
+            limit: PAGE_SIZE,
+            offset: state.offset,
+          });
+          const rows = data.search?.rows ?? [];
+          state.count = data.search?.count ?? 0;
+          if (!rows.length) return false;
+          state.items.push(
+            ...rows.filter((manga) =>
+              !(manga.genres ?? "")
+                .split(",")
+                .some((genre) => excluded.has(genre.trim().toLocaleLowerCase()))
+            )
+          );
+          state.offset += rows.length;
+          return state.count === 0 || state.offset < state.count;
+        }
+      );
+      const items = state.items.slice(start, start + PAGE_SIZE).map(toItem);
+      return { items, total: state.count, isLastPage: state.items.length <= start + PAGE_SIZE };
     }
 
     const data = await graphql<{ search: MangaList }>(this.client, SEARCH_QUERY, {
@@ -414,57 +422,80 @@ export default class MangaHub implements Delegate {
     page: number,
     prefs: ReturnType<typeof preferenceArgs>
   ): Promise<PagedItemList> {
+    const start = (page - 1) * PAGE_SIZE;
     const end = page * PAGE_SIZE;
-    const unique: MangaItem[] = [];
+    const excluded = new Set((prefs.excludeGenres ?? []).map((genre) => genre.toLocaleLowerCase()));
+    const state = this.accumulatedSearches.get(`search:latestUnique:${stableKey(prefs)}`);
     const seenTitles = new Set<string>();
     const seenSlugs = new Set<string>();
     const seenIds = new Set<number>();
-    const excluded = new Set((prefs.excludeGenres ?? []).map((genre) => genre.toLocaleLowerCase()));
-    let offset = 0;
-    let count = 0;
-
-    while (unique.length < end + 1 && offset < (count || Number.MAX_SAFE_INTEGER)) {
-      const data = await graphql<{ search: MangaList }>(this.client, SEARCH_QUERY, {
-        q: "",
-        mod: "LATEST",
-        genre: prefs.genre ?? "",
-        status: null,
-        hideNSFW: prefs.hideNSFW ?? true,
-        hideYaoi: prefs.hideYaoi ?? true,
-        alt: false,
-        limit: PAGE_SIZE,
-        offset,
-      });
-      const rows = data.search?.rows ?? [];
-      count = data.search?.count ?? 0;
-      if (rows.length === 0) break;
-
-      for (const manga of rows) {
-        const mangaGenres = (manga.genres ?? "").split(",").map((genre) => genre.trim().toLocaleLowerCase());
-        if (mangaGenres.some((genre) => excluded.has(genre))) continue;
-        const title = manga.title.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
-        const slug = manga.slug.toLocaleLowerCase();
-        if (
-          !title ||
-          seenTitles.has(title) ||
-          seenIds.has(manga.id) ||
-          (slug && seenSlugs.has(slug))
-        ) continue;
-        seenTitles.add(title);
+    // Rebuilt per fetch: concurrent page requests extend the same state, so the
+    // sets must reflect everything already accumulated.
+    const syncSeen = () => {
+      seenTitles.clear();
+      seenSlugs.clear();
+      seenIds.clear();
+      for (const manga of state.items) {
+        seenTitles.add(manga.title.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, ""));
         seenIds.add(manga.id);
+        const slug = manga.slug.toLocaleLowerCase();
         if (slug) seenSlugs.add(slug);
-        unique.push(manga);
       }
-      offset += rows.length;
-    }
+    };
 
-    const start = (page - 1) * PAGE_SIZE;
-    const items = unique.slice(start, start + PAGE_SIZE).map(toItem);
+    await state.extend(
+      () => state.items.length < end + 1,
+      async () => {
+        syncSeen();
+        const data = await graphql<{ search: MangaList }>(this.client, SEARCH_QUERY, {
+          q: "",
+          mod: "LATEST",
+          genre: prefs.genre ?? "",
+          status: null,
+          hideNSFW: prefs.hideNSFW ?? true,
+          hideYaoi: prefs.hideYaoi ?? true,
+          alt: false,
+          limit: PAGE_SIZE,
+          offset: state.offset,
+        });
+        const rows = data.search?.rows ?? [];
+        state.count = data.search?.count ?? 0;
+        if (rows.length === 0) return false;
+
+        for (const manga of rows) {
+          const mangaGenres = (manga.genres ?? "").split(",").map((genre) => genre.trim().toLocaleLowerCase());
+          if (mangaGenres.some((genre) => excluded.has(genre))) continue;
+          const title = manga.title.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+          const slug = manga.slug.toLocaleLowerCase();
+          if (
+            !title ||
+            seenTitles.has(title) ||
+            seenIds.has(manga.id) ||
+            (slug && seenSlugs.has(slug))
+          ) continue;
+          seenTitles.add(title);
+          seenIds.add(manga.id);
+          if (slug) seenSlugs.add(slug);
+          state.items.push(manga);
+        }
+        state.offset += rows.length;
+        return state.count === 0 || state.offset < state.count;
+      }
+    );
+
+    const items = state.items.slice(start, end).map(toItem);
     return {
       items,
-      isLastPage: unique.length <= start + PAGE_SIZE,
+      isLastPage: state.items.length <= start + PAGE_SIZE,
     };
   }
+
+  /**
+   * Walked-once accumulators for filtered searches. Each page used to restart
+   * from offset 0, so deep pages re-walked the whole catalogue; the state is
+   * kept per filter set and shared between pages instead.
+   */
+  private accumulatedSearches = new AccumulatorPool<MangaItem>(CACHE_TTL.feed);
 
   private getGenres(): Promise<Genre[]> {
     this.genresPromise ??= graphql<{ genres: Genre[] }>(this.client, GENRES_QUERY)

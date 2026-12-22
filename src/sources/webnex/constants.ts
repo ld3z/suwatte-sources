@@ -238,6 +238,8 @@ export const PREF_CHAPTER_MODE = "webnex_chapter_mode";
 
 export const MAX_TAXONOMY_PARAMS = 12;
 export const CHAPTER_PAGE_CONCURRENCY = 16;
+/** Safety cap for chapter pages estimated from the declared chapter count. */
+export const MAX_CHAPTER_PAGES = 200;
 
 /**
  * Rebuilding a chapter list can mean a full SSR download plus one request per

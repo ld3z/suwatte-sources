@@ -279,7 +279,7 @@ export default class LunarX implements Delegate {
       return dbChaptersToChapters(contentId, dbChapters);
     }
 
-    throw new Error(`No chapters or volumes found for novel: ${novelUrl(contentId)}`);
+    throw new ChapterUnavailableError(`No chapters or volumes found for novel: ${novelUrl(contentId)}`);
   }
 
   // ============================= Chapter Text =============================

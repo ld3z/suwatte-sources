@@ -3,6 +3,7 @@
 import {
   Chapter,
   ChapterPage,
+  ChapterUnavailableError,
   Content,
   Delegate,
   HomePage,
@@ -192,7 +193,7 @@ export default class BaeToon implements Delegate {
   ): Promise<ChapterPage[]> {
     const chapter = await this.getChapter(chapterId);
     const pages = toChapterPages(chapter.pages);
-    if (!pages.length) throw new Error(`Chapter ${chapterId} has no pages.`);
+    if (!pages.length) throw new ChapterUnavailableError(`Chapter ${chapterId} has no pages.`);
     return pages;
   }
 
@@ -232,7 +233,7 @@ export default class BaeToon implements Delegate {
       const json = await this.getJson<ChapterDetail>(
         `/chapters/${encodeURIComponent(id)}`
       );
-      if (!json.data?.pages) throw new Error(`BaeToon has no chapter with id ${id}.`);
+      if (!json.data?.pages) throw new ChapterUnavailableError(`BaeToon has no chapter with id ${id}.`);
       return json.data;
     });
   }

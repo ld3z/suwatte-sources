@@ -492,6 +492,14 @@ export function parseChapterList($: CheerioAPI): {
     }
   });
 
+  // A markup change would otherwise show an empty chapter list with no error.
+  const rowCount = $("li.ch-row").length;
+  if (chapters.length === 0 && rowCount > 0) {
+    throw new Error(
+      `Webnex could not read any chapter from ${rowCount} rows; the chapter list markup changed.`
+    );
+  }
+
   return { chapters, totalChapterPages };
 }
 

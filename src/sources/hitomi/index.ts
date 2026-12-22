@@ -51,7 +51,7 @@ import { Preferences, buildSettingsForm, loadPreferences, savePreferences } from
 import { HitomiGallery, ImageServerRules } from "./types";
 
 const GALLERY_CACHE_SIZE = 200;
-const SEARCH_CACHE_SIZE = 4;
+const SEARCH_CACHE_SIZE = 16;
 const RELATED_LIMIT = 6;
 
 export default class Hitomi implements Delegate {

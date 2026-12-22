@@ -15,6 +15,7 @@ import {
   SelectFilter,
   SortOptions,
   SourceConfiguration,
+  SourceError,
   SourceInfo,
   TextFilter,
   ToggleFilter,
@@ -242,13 +243,16 @@ export default class HentaiHere implements Delegate {
       this.fetchDetail(contentId),
       loadPreferences(),
     ]);
+    this.assertReadable(detail);
     return toContent(detail, prefs);
   }
 
   // =============================== Chapters ===============================
 
   async getChapters(contentId: string): Promise<Chapter[]> {
-    return toChapters(await this.fetchDetail(contentId));
+    const detail = await this.fetchDetail(contentId);
+    this.assertReadable(detail);
+    return toChapters(detail);
   }
 
   async getChapterPages(
@@ -256,11 +260,6 @@ export default class HentaiHere implements Delegate {
     chapterId: string
   ): Promise<ChapterPage[]> {
     const id = this.normalizeId(contentId);
-    if (chapterId.startsWith("video:")) {
-      throw new ChapterUnavailableError(
-        `Video episodes are not supported by the image reader: ${galleryUrl(id)}`
-      );
-    }
     const chapterPath = `/reader/${encodeURIComponent(id)}/${encodeURIComponent(chapterId)}/page-1`;
     const [html, prefs] = await Promise.all([
       this.pagesCache.cached(`reader:${chapterPath}`, CACHE_TTL.pages, async () =>
@@ -293,6 +292,16 @@ export default class HentaiHere implements Delegate {
   }
 
   // =============================== Helpers ===============================
+
+  /** Video entries have episodes instead of image pages, so they can't be read here. */
+  private assertReadable(detail: ParsedDetail): void {
+    if (detail.video) {
+      throw new SourceError(
+        "unavailable",
+        `HentaiHere entry ${detail.id} is a video, which this source cannot read: ${detail.webUrl}`
+      );
+    }
+  }
 
   private async executeRoute(
     route: { path: string; params?: Record<string, string | number> },

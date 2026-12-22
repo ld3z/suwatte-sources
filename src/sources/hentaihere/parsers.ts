@@ -151,6 +151,13 @@ function parseCard(
         )
         .first();
   const href = $href.attr("href") ?? $card.attr("href") ?? "";
+  // Video entries have no readable image pages, so they are not listed.
+  const firstSegment = href
+    .replace(/^https?:\/\/[^/]+/i, "")
+    .split("/")
+    .filter(Boolean)[0]
+    ?.toLowerCase();
+  if (firstSegment === "video") return null;
   const id = $card.attr("data-book") ?? GALLERY_HREF_RE.exec(href)?.[1];
   if (!id || !/^\d+$/.test(id)) return null;
 
@@ -373,24 +380,13 @@ export function parseDetailHtml(
     });
   });
 
-  // Video entries list their chapters as episodes instead of reader pages.
-  // They are kept in the list (so details stay valid) but the image reader
-  // can't open them; `video:` ids make that explicit.
-  $("section#episodes ol li a[href*='/episode-']").each((_, el) => {
-    const href = ($(el).attr("href") ?? "").trim();
-    const episode = /episode-(\d+)/i.exec(href)?.[1];
-    if (!episode) return;
-    if (chapters.some((chapter) => chapter.id === `video:${episode}`)) return;
-    const title = decodeEntities($(el).text()).trim() || `Episode ${episode}`;
-    chapters.push({
-      id: `video:${episode}`,
-      number: Number(episode),
-      title,
-      readPath: href,
-    });
-  });
+  // Video entries have episodes instead of reader pages. They are not shown
+  // as chapters; the flag lets the source explain why there is nothing to read.
+  const video =
+    /\/video\//i.test(webUrl) ||
+    $("section#episodes ol li a[href*='/episode-']").length > 0;
 
-  if (chapters.length === 0) {
+  if (chapters.length === 0 && !video) {
     const readHref =
       $("[data-continue-book][href*='/reader/']").first().attr("href") ??
       "";
@@ -422,6 +418,7 @@ export function parseDetailHtml(
     rank,
     updatedText,
     chapters,
+    video: video || undefined,
   };
 }
 

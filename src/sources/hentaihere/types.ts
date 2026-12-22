@@ -58,6 +58,8 @@ export interface ParsedDetail {
   rank?: string;
   updatedText?: string;
   chapters: ParsedChapter[];
+  /** Video entries have episodes instead of readable image pages. */
+  video?: boolean;
 }
 
 export interface ReaderData {

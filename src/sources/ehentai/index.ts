@@ -78,6 +78,8 @@ const VIEWER_PAGE_URL_RE =
   /^https?:\/\/(?:e-hentai|exhentai)\.org(\/s\/[0-9a-f]{10}\/\d+-\d+)(?:[/?#]|$)/i;
 
 const CURSOR_CACHE_SIZE = 128;
+/** How many listing pages may be walked to rebuild a lost cursor (e.g. after a restart). */
+const CURSOR_WALK_LIMIT = 20;
 const GALLERY_CACHE_SIZE = 64;
 const IMAGE_CACHE_SIZE = 500;
 
@@ -599,8 +601,9 @@ export default class EHentai implements Delegate {
 
     if (page > 1) {
       let cursor = this.nextCursors.get(`${queryId}#${page}`);
-      if (!cursor && page <= 5) {
-        // Walk forward from the closest cached page if a page was requested out of order.
+      if (!cursor && page <= CURSOR_WALK_LIMIT) {
+        // Cursors live in memory, so a page requested after a restart (or out of
+        // order) is rebuilt by walking forward from the closest cached page.
         let startPage = page - 1;
         while (startPage > 1 && !this.nextCursors.has(`${queryId}#${startPage}`)) {
           startPage -= 1;

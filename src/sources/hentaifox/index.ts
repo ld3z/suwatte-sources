@@ -55,6 +55,7 @@ import {
   hasActiveFilters,
   parseDeepLink,
   sortById,
+  withPage,
 } from "./search";
 import {
   Preferences,
@@ -323,14 +324,29 @@ export default class HentaiFox implements Delegate {
     });
     this.captureSession(response);
     const html = await response.text();
-    const parsed = parseListingHtml(html);
+    let parsed = parseListingHtml(html);
     if (parsed.csrfToken) this.csrfToken = parsed.csrfToken;
 
-    const visible = parsed.items.filter((card) =>
+    let path = route.path;
+    let visible = parsed.items.filter((card) =>
       isCardVisible(card, this.language, prefs)
     );
-    // Keep at least one item when a mid-stream page happens to be filtered out
-    // so Suwatte's PagedItemList validator and infinite scroll can advance.
+    // A page that is entirely filtered out by the language/rating preferences
+    // would otherwise need a hidden card to keep infinite scroll moving. Walk
+    // a few pages ahead instead, so nothing filtered leaks into the list.
+    for (let attempt = 0; attempt < 3 && visible.length === 0 && parsed.hasNextPage; attempt++) {
+      const next = this.nextPagePath(path);
+      if (!next || next === path) break;
+      path = next;
+      const nextResponse = await this.client.get(path, { params: route.params });
+      this.captureSession(nextResponse);
+      parsed = parseListingHtml(await nextResponse.text());
+      if (parsed.csrfToken) this.csrfToken = parsed.csrfToken;
+      visible = parsed.items.filter((card) =>
+        isCardVisible(card, this.language, prefs)
+      );
+    }
+    // Last resort: the validator needs at least one item to advance.
     const effectiveCards =
       visible.length === 0 && parsed.hasNextPage && parsed.items.length > 0
         ? [parsed.items[0]]
@@ -343,6 +359,18 @@ export default class HentaiFox implements Delegate {
       total: parsed.total,
       isLastPage: !parsed.hasNextPage || parsed.items.length === 0,
     };
+  }
+
+  /** The same listing URL one page later, or null when it cannot be derived. */
+  private nextPagePath(path: string): string | null {
+    const match = /(\/pag\/|\/page\/|[?&]page=)(\d+)/.exec(path);
+    if (match) {
+      const next = Number(match[2]) + 1;
+      return `${path.slice(0, match.index)}${match[1]}${next}${path.slice(
+        match.index + match[0].length
+      )}`;
+    }
+    return withPage(path, 2);
   }
 
   private captureSession(response: { headers: { get(name: string): string | null } }) {

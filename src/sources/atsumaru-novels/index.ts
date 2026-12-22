@@ -199,20 +199,9 @@ export default class AtsumaruNovels implements Delegate {
   // =========================== Content Details ============================
 
   async getContent(contentId: string): Promise<Content> {
-    return this.cache.cached(`content:${contentId}`, CACHE_TTL.content, async () => {
-      const response = await this.client.get(`/api/manga/page?id=${contentId}`);
-      const data = await response.json<AtsumaruMangaPageResponse>();
-      const page = data.mangaPage;
-
-      if (page.scanlators && Array.isArray(page.scanlators)) {
-        this.scanlatorMapCache.set(
-          contentId,
-          new Map(page.scanlators.map((s) => [s.id, s.name]))
-        );
-      }
-
-      return toContent(page, contentId);
-    });
+    return this.cache.cached(`content:${contentId}`, CACHE_TTL.content, async () =>
+      toContent(await this.fetchSeriesPage(contentId), contentId)
+    );
   }
 
   // =============================== Chapters ===============================
@@ -281,18 +270,32 @@ export default class AtsumaruNovels implements Delegate {
     }
   }
 
+  /**
+   * The series page request is shared by content details and the scanlator map,
+   * so opening a chapter list directly does not fetch it twice.
+   */
+  private fetchSeriesPage(contentId: string): Promise<AtsumaruMangaPageResponse["mangaPage"]> {
+    return this.cache.cached(`mangaPage:${contentId}`, CACHE_TTL.content, async () => {
+      const response = await this.client.get(`/api/manga/page?id=${contentId}`);
+      const data = await response.json<AtsumaruMangaPageResponse>();
+      const page = data.mangaPage;
+      if (page.scanlators && Array.isArray(page.scanlators)) {
+        this.scanlatorMapCache.set(
+          contentId,
+          new Map(page.scanlators.map((s) => [s.id, s.name]))
+        );
+      }
+      return page;
+    });
+  }
+
   private async getScanlators(contentId: string): Promise<Map<string, string>> {
     const cached = this.scanlatorMapCache.get(contentId);
     if (cached) return cached;
 
     try {
-      const response = await this.client.get(`/api/manga/page?id=${contentId}`);
-      const data = await response.json<AtsumaruMangaPageResponse>();
-      const scanlators = new Map(
-        (data.mangaPage?.scanlators || []).map((s) => [s.id, s.name])
-      );
-      this.scanlatorMapCache.set(contentId, scanlators);
-      return scanlators;
+      await this.fetchSeriesPage(contentId);
+      return this.scanlatorMapCache.get(contentId) ?? new Map();
     } catch {
       // The scanlator map is decorative; chapters must still render.
       return new Map();

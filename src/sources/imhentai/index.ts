@@ -297,13 +297,26 @@ export default class IMHentai implements Delegate {
     route: SearchRoute,
     prefs: Preferences
   ): Promise<PagedItemList> {
-    const response = await this.client.get(route.path, { params: route.params });
-    const parsed = parseListingHtml(await response.text());
-    const visible = parsed.items.filter((card) =>
+    let params = { ...route.params };
+    let parsed = parseListingHtml(
+      await (await this.client.get(route.path, { params })).text()
+    );
+    let visible = parsed.items.filter((card) =>
       isCardVisible(card, this.language, prefs)
     );
-    // Keep at least one item when a mid-stream page happens to be filtered out
-    // so Suwatte's PagedItemList validator and infinite scroll can advance.
+    // A page that is entirely filtered out by the language/rating preferences
+    // would otherwise need a hidden card to keep infinite scroll moving. Walk
+    // a few pages ahead instead, so nothing filtered leaks into the list.
+    for (let attempt = 0; attempt < 3 && visible.length === 0 && parsed.hasNextPage; attempt++) {
+      params = { ...params, page: Number(params.page ?? 1) + 1 };
+      parsed = parseListingHtml(
+        await (await this.client.get(route.path, { params })).text()
+      );
+      visible = parsed.items.filter((card) =>
+        isCardVisible(card, this.language, prefs)
+      );
+    }
+    // Last resort: the validator needs at least one item to advance.
     const effectiveCards =
       visible.length === 0 && parsed.hasNextPage && parsed.items.length > 0
         ? [parsed.items[0]]

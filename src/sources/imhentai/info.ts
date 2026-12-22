@@ -4,7 +4,7 @@ import { ALL_LANGUAGES, HOME_URL, LANGUAGES } from "./constants";
 export const info: SourceInfo = {
   id: "all.ldez.imhentai",
   name: "IMHentai",
-  version: 1.2,
+  version: 1.3,
   website: HOME_URL,
   languages: LANGUAGES.map((l) => l.code),
   rating: ContentRating.MATURE,

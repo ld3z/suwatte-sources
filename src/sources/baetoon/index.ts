@@ -19,6 +19,7 @@ import {
 } from "@suwatte/toolchain";
 
 import { CACHE_TTL, SourceCache, stableKey } from "../../shared/cache";
+import { isCloudflareError } from "../../shared/cloudflare";
 import {
   API_URL,
   BASE_URL,
@@ -148,7 +149,7 @@ export default class BaeToon implements Delegate {
         const series = await this.getSeries(deepLinkId);
         return { items: [toItem(summaryOf(series))], isLastPage: true };
       } catch (error) {
-        if (isCloudflare(error)) throw error;
+        if (isCloudflareError(error)) throw error;
         // A bad link falls back to an ordinary search.
       }
     }
@@ -275,9 +276,3 @@ function summaryOf(detail: SeriesDetail): TitleSummary {
   };
 }
 
-function isCloudflare(error: unknown): boolean {
-  return (
-    error instanceof CloudflareError ||
-    (error instanceof Error && /cloudflare/i.test(error.message))
-  );
-}

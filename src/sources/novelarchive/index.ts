@@ -20,6 +20,7 @@ import {
 } from "@suwatte/toolchain";
 
 import { CACHE_TTL, SourceCache, stableKey } from "../../shared/cache";
+import { isCloudflareError } from "../../shared/cloudflare";
 import {
   BASE_URL,
   FEEDS,
@@ -203,10 +204,9 @@ export default class NovelArchive implements Delegate {
       });
       data = await response.json<ChapterResponse>();
     } catch (error) {
-      const detail =
-        error instanceof CloudflareError
-          ? "Novel Archive is showing a Cloudflare challenge."
-          : `Request failed${(error as any)?.response?.status ? ` (HTTP ${(error as any).response.status})` : ""}.`;
+      const detail = isCloudflareError(error)
+        ? "Novel Archive is showing a Cloudflare challenge."
+        : `Request failed${(error as any)?.response?.status ? ` (HTTP ${(error as any).response.status})` : ""}.`;
       return this.chapterError(detail);
     }
 

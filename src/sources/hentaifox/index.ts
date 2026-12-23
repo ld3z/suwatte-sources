@@ -23,6 +23,7 @@ import {
 } from "@suwatte/toolchain";
 
 import { CACHE_TTL, SourceCache, stableKey } from "../../shared/cache";
+import { rethrowCloudflare } from "../../shared/cloudflare";
 import {
   ALL_LANGUAGES,
   BASE_URL,
@@ -235,7 +236,7 @@ export default class HentaiFox implements Delegate {
           isLastPage: true,
         };
       } catch (error) {
-        if (error instanceof CloudflareError) throw error;
+        rethrowCloudflare(error);
         // Fall back to a regular search if the direct gallery ID was not found.
       }
     }

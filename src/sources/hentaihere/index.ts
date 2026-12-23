@@ -23,6 +23,7 @@ import {
 } from "@suwatte/toolchain";
 
 import { CACHE_TTL, SourceCache, stableKey } from "../../shared/cache";
+import { rethrowCloudflare } from "../../shared/cloudflare";
 import {
   BASE_URL,
   DETAIL_CACHE_TTL_MS,
@@ -223,7 +224,7 @@ export default class HentaiHere implements Delegate {
           isLastPage: true,
         };
       } catch (error) {
-        if (error instanceof CloudflareError) throw error;
+        rethrowCloudflare(error);
         // Unknown ID — fall back to a normal text search.
       }
     }

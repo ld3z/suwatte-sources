@@ -21,6 +21,7 @@ import {
 } from "@suwatte/toolchain";
 
 import { CACHE_TTL, SourceCache, stableKey } from "../../shared/cache";
+import { rethrowCloudflare } from "../../shared/cloudflare";
 import {
   BASE_URL,
   CHAPTER_LIST_TTL_MS,
@@ -207,7 +208,7 @@ export default class Webnex implements Delegate {
           };
         }
       } catch (error) {
-        if (error instanceof CloudflareError) throw error;
+        rethrowCloudflare(error);
         // Fall through to standard browse search if direct lookup fails.
       }
     }

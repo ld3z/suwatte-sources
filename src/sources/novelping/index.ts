@@ -21,6 +21,7 @@ import {
 } from "@suwatte/toolchain";
 
 import { CACHE_TTL, SourceCache, stableKey } from "../../shared/cache";
+import { rethrowCloudflare } from "../../shared/cloudflare";
 import {
   BASE_URL,
   FEEDS,
@@ -144,7 +145,7 @@ export default class NovelPing implements Delegate {
           isLastPage: true,
         };
       } catch (error) {
-        if (error instanceof CloudflareError) throw error;
+        rethrowCloudflare(error);
         // Fall back to a normal search if the direct lookup fails.
       }
     }

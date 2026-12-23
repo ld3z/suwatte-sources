@@ -9,12 +9,59 @@ import {
   PREF_HIDE_YAOI,
 } from "../src/sources/mangahub/constants";
 import { runWhenDirect } from "./support";
+import { MangaHubSession } from "../src/sources/mangahub/api";
 
 export async function testMangaHub(): Promise<void> {
   console.log("\n==================================================");
   console.log("Testing MangaHub...");
   console.log("==================================================");
   const mangahub = wrapDelegateWithValidation(emulate(MangaHub), "MangaHub");
+
+  console.log("\nTesting access token handling...");
+  {
+    const posts: (Record<string, string> | undefined)[] = [];
+    let setCookie = "mhub_access=token-1; Path=/; HttpOnly";
+    let forcedRateLimits = 0;
+    const fakeClient = {
+      get: async () => ({
+        headers: {
+          get: (name: string) => (name.toLowerCase() === "set-cookie" ? setCookie : null),
+        },
+      }),
+      post: async (
+        _path: string,
+        _body: unknown,
+        config?: { headers?: Record<string, string> }
+      ) => {
+        const token = config?.headers?.["x-mhub-access"];
+        posts.push(config?.headers);
+        const current = setCookie.match(/mhub_access=([^;]+)/)?.[1];
+        const rateLimited = forcedRateLimits-- > 0 || token !== current;
+        return {
+          ok: true,
+          status: 200,
+          json: async () =>
+            rateLimited
+              ? { errors: [{ message: "API rate limit excessed! Go to mangahub.io to continue reading!" }] }
+              : { data: { value: token } },
+        };
+      },
+    } as any;
+
+    const session = new MangaHubSession(fakeClient);
+    const first = await session.query<{ value: string }>("{value}");
+    if (first.value !== "token-1") throw new Error("Expected the access cookie to be sent");
+    await session.query<{ value: string }>("{value}");
+    if (posts.filter(Boolean).length !== 2) throw new Error("Expected the access token to be reused");
+
+    // A rate-limited response drops the cached token and retries with a fresh one.
+    setCookie = "mhub_access=token-2; Path=/; HttpOnly";
+    forcedRateLimits = 1;
+    const refreshed = await session.query<{ value: string }>("{value}");
+    if (refreshed.value !== "token-2") {
+      throw new Error("Expected the access token to be refreshed after a rate limit");
+    }
+  }
 
   const defaultPrefs = {
     [PREF_GENRES]: { include: [], exclude: [] },
@@ -23,7 +70,14 @@ export async function testMangaHub(): Promise<void> {
     [PREF_HIDE_YAOI]: true,
   };
   await mangahub.onFormSubmitted("reset", defaultPrefs);
-  const settings = await mangahub.getSettingsPage();
+  const settings = await mangahub.getSettingsPage().catch((error: unknown) => {
+    if (error instanceof CloudflareError) {
+      console.log("Skipping live MangaHub tests (Cloudflare challenge):", error.resolutionURL);
+      return null;
+    }
+    throw error;
+  });
+  if (!settings) return;
   const settingIds = settings.sections.flatMap((section) =>
     section.views.map((view) => (Object.values(view)[0] as { props?: { id?: string } })?.props?.id)
   );

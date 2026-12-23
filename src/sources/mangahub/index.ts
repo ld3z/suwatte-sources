@@ -24,7 +24,8 @@ import {
 
 import { CACHE_TTL, SourceCache, stableKey } from "../../shared/cache";
 import { AccumulatorPool } from "../../shared/accumulator";
-import { graphql } from "./api";
+import { cloudflareClientConfig } from "../../shared/cloudflare";
+import { MangaHubSession } from "./api";
 import {
   ADULT_GENRE_SLUGS,
   BASE_URL,
@@ -82,21 +83,24 @@ function preferenceArgs(prefs: Preferences) {
 export default class MangaHub implements Delegate {
   static info: SourceInfo = info;
 
-  client = new HttpClient({
-    baseUrl: BASE_URL,
-    cloudflareResolutionURL: BASE_URL,
-    rateLimit: {
-      permits: 6,
-      period: 1,
-    },
-    headers: {
-      Accept: "application/json",
-      "Content-Type": "application/json",
-      "User-Agent": "Mozilla/5.0 (compatible; Suwatte/1.0)",
-      Referer: `${BASE_URL}/`,
-    },
-  });
+  client = new HttpClient(
+    cloudflareClientConfig(`${BASE_URL}/`, {
+      baseUrl: BASE_URL,
+      rateLimit: {
+        permits: 6,
+        period: 1,
+      },
+      headers: {
+        Accept: "application/json",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Content-Type": "application/json",
+        Origin: BASE_URL,
+        Referer: `${BASE_URL}/`,
+      },
+    })
+  );
 
+  private api = new MangaHubSession(this.client);
   private mangaCache = new Map<string, { at: number; promise: Promise<MangaDetail | null> }>();
   private genresPromise?: Promise<Genre[]>;
   private cache = new SourceCache();
@@ -289,11 +293,10 @@ export default class MangaHub implements Delegate {
     if (!Number.isFinite(number)) {
       throw new ChapterUnavailableError(`Invalid chapter number: ${chapterId}`);
     }
-    const data = await graphql<{ chapter: ChapterDetail | null }>(
-      this.client,
-      CHAPTER_QUERY,
-      { slug: contentId, number }
-    );
+    const data = await this.api.query<{ chapter: ChapterDetail | null }>(CHAPTER_QUERY, {
+      slug: contentId,
+      number,
+    });
     const chapter = data.chapter;
     if (!chapter) {
       throw new ChapterUnavailableError(
@@ -357,7 +360,7 @@ export default class MangaHub implements Delegate {
       await state.extend(
         () => state.items.length <= start + PAGE_SIZE,
         async () => {
-          const data = await graphql<{ search: MangaList }>(this.client, SEARCH_QUERY, {
+          const data = await this.api.query<{ search: MangaList }>(SEARCH_QUERY, {
             q: args.q ?? "",
             mod: args.mod,
             genre: args.genre ?? "",
@@ -386,7 +389,7 @@ export default class MangaHub implements Delegate {
       return { items, total: state.count, isLastPage: state.items.length <= start + PAGE_SIZE };
     }
 
-    const data = await graphql<{ search: MangaList }>(this.client, SEARCH_QUERY, {
+    const data = await this.api.query<{ search: MangaList }>(SEARCH_QUERY, {
       q: args.q ?? "",
       mod: args.mod,
       genre: args.genre ?? "",
@@ -447,7 +450,7 @@ export default class MangaHub implements Delegate {
       () => state.items.length < end + 1,
       async () => {
         syncSeen();
-        const data = await graphql<{ search: MangaList }>(this.client, SEARCH_QUERY, {
+        const data = await this.api.query<{ search: MangaList }>(SEARCH_QUERY, {
           q: "",
           mod: "LATEST",
           genre: prefs.genre ?? "",
@@ -498,7 +501,7 @@ export default class MangaHub implements Delegate {
   private accumulatedSearches = new AccumulatorPool<MangaItem>(CACHE_TTL.feed);
 
   private getGenres(): Promise<Genre[]> {
-    this.genresPromise ??= graphql<{ genres: Genre[] }>(this.client, GENRES_QUERY)
+    this.genresPromise ??= this.api.query<{ genres: Genre[] }>(GENRES_QUERY)
       .then((data) => data.genres ?? [])
       .catch((error: unknown) => {
         this.genresPromise = undefined;
@@ -513,7 +516,7 @@ export default class MangaHub implements Delegate {
     const cached = this.mangaCache.get(slug);
     if (cached && now - cached.at < MANGA_CACHE_MS) return cached.promise;
 
-    const promise = graphql<{ manga: MangaDetail | null }>(this.client, MANGA_QUERY, {
+    const promise = this.api.query<{ manga: MangaDetail | null }>(MANGA_QUERY, {
       slug,
     })
       .then((data) => data.manga ?? null)

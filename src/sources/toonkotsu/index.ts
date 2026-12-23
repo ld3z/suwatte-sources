@@ -26,6 +26,7 @@ import {
   IMG_BASE_URL,
   PAGE_SIZE,
 } from "./constants";
+import { VERIFY_USER_AGENT, rethrowCloudflare } from "../../shared/cloudflare";
 import { flattenSvgPage, nextPageUrl, redirectCookies } from "./image";
 import { info } from "./info";
 import {
@@ -64,9 +65,6 @@ import {
 
 const API_PATH_REGEX = /\/api\//;
 const IMAGE_REGEX = /\.(?:avif|gif|jpe?g|png|webp|bin)(?:[?#]|$)/i;
-/** Matches Suwatte's in-app webview: cf_clearance is bound to the User-Agent. */
-const VERIFY_USER_AGENT =
-  "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
 /** Lets refused requests through so their status can be inspected. */
 const acceptAnyStatus = () => true;
 /** Titles, chapters and tags are reused by the detail and page calls. */
@@ -374,7 +372,7 @@ export default class Toonkotsu implements Delegate {
           isLastPage: true,
         };
       } catch (error) {
-        if (error instanceof CloudflareError) throw error;
+        rethrowCloudflare(error);
         // Fall back to a normal search if the direct lookup fails.
       }
     }

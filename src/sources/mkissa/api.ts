@@ -24,6 +24,9 @@ import type { ChapterDateConnection } from "./types";
 
 type LaneState = { epoch: number; key: Uint8Array };
 
+/** The site wants an interactive captcha before serving protected fields. */
+export class MkissaCaptchaError extends Error {}
+
 type GraphQLResponse = {
   data?: Record<string, unknown> & { tobeparsed?: string };
   errors?: { message: string }[];
@@ -215,7 +218,7 @@ export class MkissaApi {
           state.key,
           iv,
           utf8Encode(
-            JSON.stringify({ v: 1, ts, epoch: state.epoch, buildId: BUILD_ID, k: LANE })
+            JSON.stringify({ v: 1, ts, epoch: state.epoch, buildId: BUILD_ID, qh: hash, k: LANE })
           )
         )
       )
@@ -251,7 +254,9 @@ export class MkissaApi {
     }
     const payload = await response.json<GraphQLResponse>();
     if (payload.errors?.length) {
-      throw new Error(payload.errors.map((error) => error.message).join("; "));
+      const message = payload.errors.map((error) => error.message).join("; ");
+      if (/NEED_CAPTCHA/.test(message)) throw new MkissaCaptchaError(message);
+      throw new Error(message);
     }
     const data = payload.data;
     if (!data) throw new Error("MKissa API returned no data.");

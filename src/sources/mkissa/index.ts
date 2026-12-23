@@ -18,6 +18,7 @@ import {
   SelectFilter,
   SortOptions,
   SourceConfiguration,
+  SourceError,
   SourceInfo,
   UIForm,
 } from "@suwatte/toolchain";
@@ -25,7 +26,7 @@ import {
 import { CACHE_TTL, SourceCache, stableKey } from "../../shared/cache";
 import { AccumulatorPool } from "../../shared/accumulator";
 import { mapWithConcurrency } from "../../shared/concurrency";
-import { MkissaApi } from "./api";
+import { MkissaApi, MkissaCaptchaError } from "./api";
 import {
   API_HASH,
   BASE_URL,
@@ -34,12 +35,14 @@ import {
   GENRES,
   PAGE_SIZE,
   POPULAR_SIZE,
+  PREF_CAPTCHA_URL,
   SORT_OPTIONS,
   VALID_COUNTRIES,
   VALID_SORTS,
 } from "./constants";
 import { info } from "./info";
 import {
+  chapterWebUrl,
   dateFrom,
   parseChapterId,
   parseDeepLink,
@@ -103,7 +106,11 @@ export default class Mkissa implements Delegate {
   // =============================== Settings ================================
 
   async getSettingsPage(): Promise<UIForm> {
-    return buildSettingsForm(await loadPreferences());
+    const [prefs, verifyUrl] = await Promise.all([
+      loadPreferences(),
+      ObjectStore.string(PREF_CAPTCHA_URL),
+    ]);
+    return buildSettingsForm(prefs, verifyUrl || BASE_URL);
   }
 
   async onFormSubmitted(_id: string, data: Record<string, unknown>): Promise<void> {
@@ -282,16 +289,32 @@ export default class Mkissa implements Delegate {
   async getChapterPages(contentId: string, chapterId: string): Promise<ChapterPage[]> {
     const { chapter, type } = parseChapterId(chapterId);
     if (!chapter) throw new Error("Invalid chapter id.");
-    const data = await this.api.querySigned<{ chapterPages?: ChapterPages }>(
-      API_HASH.chapterPages,
-      {
-        mangaId: contentId,
-        translationType: type,
-        chapterString: chapter,
-        limit: CHAPTER_PAGE_LIMIT,
-        offset: 0,
+    let data: { chapterPages?: ChapterPages };
+    try {
+      data = await this.api.querySigned<{ chapterPages?: ChapterPages }>(
+        API_HASH.chapterPages,
+        {
+          mangaId: contentId,
+          translationType: type,
+          chapterString: chapter,
+          limit: CHAPTER_PAGE_LIMIT,
+          offset: 0,
+        }
+      );
+    } catch (error) {
+      if (error instanceof MkissaCaptchaError) {
+        // The site's captcha can only be solved in a browser. Remember the
+        // chapter so the settings form can reopen it for the reader.
+        await ObjectStore.set(PREF_CAPTCHA_URL, chapterWebUrl(contentId, chapterId)).catch(
+          () => undefined
+        );
+        throw new SourceError(
+          "authRequired",
+          "MKissa requires a captcha before chapter pages load. Open the source settings, tap \"Verify in Browser\", solve the check, then try again."
+        );
       }
-    );
+      throw error;
+    }
     const pages = data.chapterPages;
     const groups = pages?.edges ?? [];
     if (!groups.length) throw new ChapterUnavailableError(`No pages available for chapter ${chapter}.`);

@@ -11,3 +11,4 @@ minimumReleaseAgeExclude:
   - '@tsrs/win32-x64@7.1.0-beta.tsrs7 || 7.1.0-beta.tsrs9 || 7.1.0-rc.3'
   - tsrs@7.1.0-beta.tsrs7 || 7.1.0-beta.tsrs9 || 7.1.0-rc.1 || 7.1.0-rc.3
   - '@suwatte/toolchain@1.3.0'
+  - axios@1.23.0

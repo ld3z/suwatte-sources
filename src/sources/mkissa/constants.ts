@@ -45,6 +45,8 @@ export const PREF_COUNTRY = "mkissa.country";
 export const PREF_ALLOW_ADULT = "mkissa.allowAdult";
 export const PREF_ALLOW_UNKNOWN = "mkissa.allowUnknown";
 export const PREF_DENY_ECCHI = "mkissa.denyEcchi";
+/** Last chapter that hit the site's captcha, opened from the settings form. */
+export const PREF_CAPTCHA_URL = "mkissa.captchaUrl";
 
 export type FeedKind = "latest" | "popular" | "top" | "community";
 

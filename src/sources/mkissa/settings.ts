@@ -1,6 +1,14 @@
-import { LabeledOption, UIForm, UIPicker, UISelect, UIToggle } from "@suwatte/toolchain";
+import {
+  LabeledOption,
+  UIForm,
+  UIPicker,
+  UISelect,
+  UIToggle,
+  UIWebViewButton,
+} from "@suwatte/toolchain";
 
 import {
+  BASE_URL,
   COUNTRY_OPTIONS,
   GENRES,
   PREF_ALLOW_ADULT,
@@ -57,11 +65,22 @@ export async function loadPreferences(): Promise<Preferences> {
 }
 
 /** Shares the search filters with the runner settings. */
-export function buildSettingsForm(prefs: Preferences): UIForm {
+export function buildSettingsForm(prefs: Preferences, verifyUrl: string = BASE_URL): UIForm {
   const countryOptions: LabeledOption[] = [{ id: ANY, title: "Any" }, ...COUNTRY_OPTIONS];
 
   return {
     sections: [
+      {
+        header: "Verification",
+        footer:
+          "Chapter pages are protected by a captcha. Solve it once in the browser and the site lets the source read chapters again for a while.",
+        views: [
+          UIWebViewButton({
+            title: "Verify in Browser",
+            url: { url: verifyUrl },
+          }),
+        ],
+      },
       {
         header: "Browse Filters",
         footer:

@@ -108,6 +108,19 @@ export async function testMkissa(): Promise<void> {
   console.log("Filtered hits:", filtered.items.length);
   if (filtered.items.length === 0) throw new Error("Expected filtered MKissa results");
 
+  const korean = await mkissa.getSearchResults(
+    { query: "", filters: { country: "KR" } },
+    1
+  );
+  console.log("Korean hits:", korean.items.length);
+  if (korean.items.length === 0) throw new Error("Expected MKissa origin-filtered results");
+  for (const item of korean.items.slice(0, 3)) {
+    const origin = (await mkissa.getContent(item.id)).additionalDetails?.["Country"];
+    if (origin && origin !== "KR") {
+      throw new Error(`MKissa origin filter returned ${origin}: ${item.title}`);
+    }
+  }
+
   const deepLink = await mkissa.getSearchResults(
     { query: `https://mkissa.to/manga/${MANGA_ID}` },
     1

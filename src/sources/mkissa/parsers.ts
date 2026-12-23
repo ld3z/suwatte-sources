@@ -12,6 +12,7 @@ import {
 import { BASE_URL, COVER_ORIGIN, PAGE_ORIGIN } from "./constants";
 import { normalizeChapters } from "../../shared/chapters";
 import {
+  ChapterPageGroup,
   CommunityRail,
   DatePart,
   Manga,
@@ -229,7 +230,9 @@ export function toContent(manga: Manga): Content {
     contentType: ContentType.MANGA,
     readingMode: ReadingMode.PAGED_MANGA,
     summary: manga.description ? stripHtml(manga.description) : undefined,
-    credits: (manga.authors ?? []).map((name) => ({ name, role: "Author" })),
+    credits: manga.authors?.length
+      ? manga.authors.map((name) => ({ name, role: "Author" }))
+      : undefined,
     additionalTitles: (manga.altNames ?? []).filter(
       (name) => name !== manga.name && name !== manga.englishName
     ),
@@ -273,14 +276,26 @@ export function toChapters(manga: Manga): Chapter[] {
   return normalizeChapters(chapters);
 }
 
+/** Normalizes a picture head: absolute URL, bare host, or nothing. */
+function pageHead(value?: string | null): string {
+  const head = (value ?? "").trim().replace(/\/+$/, "");
+  if (!head) return PAGE_ORIGIN;
+  if (/^https?:\/\//i.test(head)) return head;
+  if (head.startsWith("//")) return `https:${head}`;
+  return `https://${head}`;
+}
+
 export function toChapterPages(
   contentId: string,
   chapterId: string,
-  groups: { pictureUrls?: { url: string }[] | null; pictureUrlHead?: string | null }[]
+  groups: ChapterPageGroup[]
 ): { url: string }[] {
-  const group = groups.find((candidate) => (candidate.pictureUrls ?? []).length > 0);
+  const withPages = groups.filter((candidate) => (candidate.pictureUrls ?? []).length > 0);
+  // The site's own uploads stay up when the mirrors listed beside them go away.
+  const group =
+    withPages.find((candidate) => candidate.streamerId === "allanime") ?? withPages[0];
   if (!group) return [];
-  const head = group.pictureUrlHead || "";
+  const head = `${pageHead(group.pictureUrlHead)}/`;
   return (group.pictureUrls ?? [])
     .map((image) => image.url)
     .filter(Boolean)

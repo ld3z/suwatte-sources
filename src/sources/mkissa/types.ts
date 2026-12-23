@@ -89,17 +89,12 @@ export type ChapterPageImage = {
 };
 
 export type ChapterPageGroup = {
+  streamerId?: string | null;
   pictureUrls?: ChapterPageImage[] | null;
   pictureUrlHead?: string | null;
   notes?: string | null;
   sourceName?: string | null;
   priority?: number | null;
-};
-
-export type ChapterPages = {
-  edges?: ChapterPageGroup[] | null;
-  pageInfo?: { total?: number } | null;
-  manga?: Manga | null;
 };
 
 /** `chaptersForRead` returns one edge per scanlation group, each with its own upload time. */

@@ -7,12 +7,6 @@ export const COVER_ORIGIN = "https://aln.youtube-anime.com";
 /** Chapter pages. The cover host only redirects here, and this host requires the site referer. */
 export const PAGE_ORIGIN = "https://ytimgf.youtube-anime.com";
 export const BUILD_ID = 194;
-export const LANE = "k9";
-export const EPOCH_HINT = 5;
-/** Build-specific mask; the server sends the other half of the key at bootstrap. */
-export const MASK_B64 = "vzYWmKbRZFLEXkJ1ogf89MymfdGxtMo5fN1eU3Xd9AA=";
-/** Build-specific string used to derive the bootstrap token. */
-export const BOOT_GT_PREFIX = "5QBMvTG:";
 
 export const API_HASH = {
   browse:
@@ -25,8 +19,6 @@ export const API_HASH = {
     "cda3063b249be5ee6f30d3942cedd7e22739be3e09a24eb9ec9dc703246b9656",
   community:
     "445e9bee7decbefb88df367d543174704a4dd5ee1259642d61e95baaa637d5b3",
-  chapterPages:
-    "d5de96b785ca8e8b94aaeec261a864ed5d58be45e671585dbc9a4421824d6d0d",
 } as const;
 
 export const PAGE_SIZE = 26;
@@ -37,6 +29,8 @@ export const POPULAR_SIZE = 20;
  */
 export const CHAPTER_DATE_BATCH = 3;
 export const CHAPTER_DATE_DELAY_MS = 5_500;
+/** Upload groups requested for one chapter; reader pages are grouped per edge. */
+export const CHAPTER_EDGE_LIMIT = 10;
 
 /** Settings keys; these hold defaults for browse feeds and search. */
 export const PREF_GENRES = "mkissa.genres";
@@ -143,7 +137,7 @@ export const COUNTRY_OPTIONS: LabeledOption[] = [
   { id: "JP", title: "Japan" },
   { id: "KR", title: "Korea" },
   { id: "CN", title: "China" },
-  { id: "TW", title: "Taiwan" },
+  { id: "OTHER", title: "Other" },
 ];
 
 export const VALID_SORTS = new Set(SORT_OPTIONS.map((option) => option.id));

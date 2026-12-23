@@ -54,10 +54,12 @@ export async function loadPreferences(): Promise<Preferences> {
     ObjectStore.boolean(PREF_DENY_ECCHI),
   ]);
 
+  // The API has no Taiwan origin; the site groups it under "Other".
+  const origin = country === "TW" ? "OTHER" : country;
   return {
     genres: selectedIds(genres),
     excludeGenres: selectedIds(excludeGenres),
-    country: country && VALID_COUNTRIES.has(country) ? country : "",
+    country: origin && VALID_COUNTRIES.has(origin) ? origin : "",
     allowAdult: allowAdult ?? false,
     allowUnknown: allowUnknown ?? false,
     denyEcchi: denyEcchi ?? false,

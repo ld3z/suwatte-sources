@@ -23,6 +23,10 @@ export const API_HASH = {
 
 export const PAGE_SIZE = 26;
 export const POPULAR_SIZE = 20;
+/** `queryTags` caps each page at 100 and serves the catalogue in view order. */
+export const TAG_PAGE_SIZE = 100;
+export const TAG_MAX_PAGES = 10;
+export const TAG_OPTIONS_KEY = "options:tags";
 /**
  * Most chapter dates come from one bulk range query. The fallback per-chapter
  * lookup is throttled by the API to roughly three calls per five seconds.
@@ -35,6 +39,8 @@ export const CHAPTER_EDGE_LIMIT = 10;
 /** Settings keys; these hold defaults for browse feeds and search. */
 export const PREF_GENRES = "mkissa.genres";
 export const PREF_EXCLUDE_GENRES = "mkissa.excludeGenres";
+export const PREF_TAGS = "mkissa.tags";
+export const PREF_EXCLUDE_TAGS = "mkissa.excludeTags";
 export const PREF_COUNTRY = "mkissa.country";
 export const PREF_ALLOW_ADULT = "mkissa.allowAdult";
 export const PREF_ALLOW_UNKNOWN = "mkissa.allowUnknown";
@@ -142,3 +148,41 @@ export const COUNTRY_OPTIONS: LabeledOption[] = [
 
 export const VALID_SORTS = new Set(SORT_OPTIONS.map((option) => option.id));
 export const VALID_COUNTRIES = new Set(COUNTRY_OPTIONS.map((option) => option.id));
+
+/** Popular tag slugs used when the live tag vocabulary cannot be loaded. */
+export const FALLBACK_TAG_OPTIONS: LabeledOption[] = [
+  { id: "theme:full_color", title: "Full Color" },
+  { id: "theme:school_life", title: "School Life" },
+  { id: "theme:web_comic", title: "Web Comic" },
+  { id: "theme:boys_love", title: "Boys' Love" },
+  { id: "theme:long_strip", title: "Long Strip" },
+  { id: "theme:adaptation", title: "Adaptation" },
+  { id: "theme:female_protagonist", title: "Female Protagonist" },
+  { id: "theme:male_protagonist", title: "Male Protagonist" },
+  { id: "theme:school", title: "School" },
+  { id: "theme:girls_love", title: "Girls' Love" },
+  { id: "theme:webtoon", title: "Webtoon" },
+  { id: "theme:monsters", title: "Monsters" },
+  { id: "theme:seinen", title: "Seinen" },
+  { id: "theme:shoujo", title: "Shoujo" },
+  { id: "theme:shounen", title: "Shounen" },
+  { id: "theme:josei", title: "Josei" },
+  { id: "theme:time_travel", title: "Time Travel" },
+  { id: "theme:tragedy", title: "Tragedy" },
+  { id: "theme:magic", title: "Magic" },
+  { id: "theme:age_gap", title: "Age Gap" },
+  { id: "theme:crime", title: "Crime" },
+  { id: "theme:revenge", title: "Revenge" },
+  { id: "theme:super_power", title: "Super Power" },
+  { id: "theme:martial_arts", title: "Martial Arts" },
+  { id: "theme:royalty", title: "Royalty" },
+  { id: "theme:4_koma", title: "4-Koma" },
+  { id: "theme:demons", title: "Demons" },
+  { id: "theme:genderswap", title: "Genderswap" },
+  { id: "theme:villainess", title: "Villainess" },
+  { id: "theme:yandere", title: "Yandere" },
+  { id: "theme:reincarnation", title: "Reincarnation" },
+  { id: "theme:isekai", title: "Isekai" },
+  { id: "theme:loli", title: "Loli" },
+  { id: "format:full_color", title: "Full Color" },
+];

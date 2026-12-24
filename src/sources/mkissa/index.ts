@@ -10,6 +10,7 @@ import {
   HttpClient as Client,
   Item,
   ItemListRequest,
+  LabeledOption,
   NetworkRequest,
   PagedItemList,
   PickerFilter,
@@ -30,12 +31,18 @@ import {
   BASE_URL,
   BUILD_ID,
   COUNTRY_OPTIONS,
+  FALLBACK_TAG_OPTIONS,
   FEEDS,
   GENRES,
   PAGE_SIZE,
   POPULAR_SIZE,
   PREF_CAPTCHA_URL,
+  PREF_EXCLUDE_TAGS,
+  PREF_TAGS,
   SORT_OPTIONS,
+  TAG_MAX_PAGES,
+  TAG_OPTIONS_KEY,
+  TAG_PAGE_SIZE,
   VALID_COUNTRIES,
   VALID_SORTS,
 } from "./constants";
@@ -59,7 +66,14 @@ import {
   Preferences,
   savePreferences,
 } from "./settings";
-import { ChapterPageGroup, CommunityRail, Manga, MangaList, PopularEntry } from "./types";
+import {
+  ChapterPageGroup,
+  CommunityRail,
+  Manga,
+  MangaList,
+  PopularEntry,
+  TagEntry,
+} from "./types";
 
 const DETAIL_CACHE_MS = 60_000;
 const DETAIL_CACHE_SIZE = 12;
@@ -71,6 +85,7 @@ const META_BATCH_SIZE = 5;
 
 type SearchFilters = {
   genres?: { include?: string[]; exclude?: string[] };
+  tags?: { include?: string[]; exclude?: string[] };
   country?: string;
   allowAdult?: boolean;
   allowUnknown?: boolean;
@@ -78,7 +93,11 @@ type SearchFilters = {
 };
 
 /** Fields needed to filter Popular/Community cards by preference. */
-type ItemMeta = { genres?: string[] | null; countryOfOrigin?: string | null };
+type ItemMeta = {
+  genres?: string[] | null;
+  tags?: string[] | null;
+  countryOfOrigin?: string | null;
+};
 
 export default class Mkissa implements Delegate {
   static info: SourceInfo = info;
@@ -107,11 +126,12 @@ export default class Mkissa implements Delegate {
   // =============================== Settings ================================
 
   async getSettingsPage(): Promise<UIForm> {
-    const [prefs, verifyUrl] = await Promise.all([
+    const [prefs, tagOptions, verifyUrl] = await Promise.all([
       loadPreferences(),
+      this.getTagOptions(),
       ObjectStore.string(PREF_CAPTCHA_URL),
     ]);
-    return buildSettingsForm(prefs, verifyUrl || BASE_URL);
+    return buildSettingsForm(prefs, tagOptions, verifyUrl || BASE_URL);
   }
 
   async onFormSubmitted(_id: string, data: Record<string, unknown>): Promise<void> {
@@ -145,7 +165,13 @@ export default class Mkissa implements Delegate {
     const feed = FEEDS.find((candidate) => candidate.id === request.key) ?? FEEDS[0];
     const prefs = await loadPreferences();
     if (feed.id === "popular") {
-      if (prefs.genres.length || prefs.excludeGenres.length || prefs.country) {
+      if (
+        prefs.genres.length ||
+        prefs.excludeGenres.length ||
+        prefs.tags.length ||
+        prefs.excludeTags.length ||
+        prefs.country
+      ) {
         // The popular rail has no filters of its own; the browse query with
         // the Popular order applies every preference on the server.
         return this.browse(
@@ -153,6 +179,8 @@ export default class Mkissa implements Delegate {
             sortBy: "Popular",
             genres: prefs.genres,
             excludeGenres: prefs.excludeGenres,
+            tags: prefs.tags,
+            excludeTags: prefs.excludeTags,
             country: prefs.country || undefined,
             allowAdult: prefs.allowAdult,
             allowUnknown: prefs.allowUnknown,
@@ -191,6 +219,8 @@ export default class Mkissa implements Delegate {
         sortBy: feed.sortBy,
         genres: prefs.genres,
         excludeGenres: prefs.excludeGenres,
+        tags: prefs.tags,
+        excludeTags: prefs.excludeTags,
         country: prefs.country || undefined,
         allowAdult: prefs.allowAdult,
         allowUnknown: prefs.allowUnknown,
@@ -208,8 +238,10 @@ export default class Mkissa implements Delegate {
   }
 
   async getSearchFilters(): Promise<SearchFilter[]> {
+    const tagOptions = await this.getTagOptions();
     return [
       SearchFilter("genres", "Genres", SelectFilter(GENRES, true)),
+      SearchFilter("tags", "Tags", SelectFilter(tagOptions, true)),
       SearchFilter("country", "Origin", PickerFilter(COUNTRY_OPTIONS)),
     ];
   }
@@ -238,6 +270,12 @@ export default class Mkissa implements Delegate {
         excludeGenres: filters.genres?.exclude?.filter(Boolean).length
           ? filters.genres.exclude.filter(Boolean)
           : prefs.excludeGenres,
+        tags: filters.tags?.include?.filter(Boolean).length
+          ? filters.tags.include.filter(Boolean)
+          : prefs.tags,
+        excludeTags: filters.tags?.exclude?.filter(Boolean).length
+          ? filters.tags.exclude.filter(Boolean)
+          : prefs.excludeTags,
         country:
           filters.country && VALID_COUNTRIES.has(filters.country)
             ? filters.country
@@ -324,13 +362,15 @@ export default class Mkissa implements Delegate {
 
   /**
    * Applies the preference filters to feeds that cannot filter on the server
-   * (Popular and Community). Genres and origin are fetched in one aliased
-   * GraphQL query per batch instead of one detail request per card, which
-   * avoids tripping the site's rate limiter.
+   * (Popular and Community). Genres, tags and origin are fetched in one
+   * aliased GraphQL query per batch instead of one detail request per card,
+   * which avoids tripping the site's rate limiter.
    */
   private async filterItems(items: Item[], prefs: Preferences): Promise<Item[]> {
     const excluded = new Set(prefs.excludeGenres.map((genre) => genre.toLocaleLowerCase()));
     const included = new Set(prefs.genres.map((genre) => genre.toLocaleLowerCase()));
+    const excludedTags = new Set(prefs.excludeTags.map((tag) => tag.toLocaleLowerCase()));
+    const includedTags = new Set(prefs.tags.map((tag) => tag.toLocaleLowerCase()));
     const country = prefs.country;
     const missing = items.filter(
       (item) => this.metaCache.get<ItemMeta>(`meta:${item.id}`) === undefined
@@ -339,7 +379,9 @@ export default class Mkissa implements Delegate {
     for (let start = 0; start < missing.length; start += META_BATCH_SIZE) {
       const batch = missing.slice(start, start + META_BATCH_SIZE);
       const decls = batch.map((_, i) => `$id${i}:String!`).join(",");
-      const fields = batch.map((_, i) => `m${i}:manga(_id:$id${i}){genres countryOfOrigin}`).join(" ");
+      const fields = batch
+        .map((_, i) => `m${i}:manga(_id:$id${i}){genres tags countryOfOrigin}`)
+        .join(" ");
       const variables = Object.fromEntries(batch.map((item, i) => [`id${i}`, item.id]));
       try {
         const data = await this.api.queryRaw<Record<string, ItemMeta | null>>(
@@ -374,8 +416,53 @@ export default class Mkissa implements Delegate {
           return false;
         }
       }
+      const tags = meta?.tags;
+      if (Array.isArray(tags)) {
+        if (tags.some((tag) => excludedTags.has(tag.toLocaleLowerCase()))) return false;
+        if (includedTags.size && !tags.some((tag) => includedTags.has(tag.toLocaleLowerCase()))) {
+          return false;
+        }
+      }
       return matchesCountry(meta?.countryOfOrigin);
     });
+  }
+
+  /**
+   * Live tag vocabulary from `queryTags`, shared by the settings form and the
+   * search filter. Only namespaced theme/format tags are usable in
+   * `SearchInput.tags`; studio and magazine entries are excluded.
+   */
+  private getTagOptions(): Promise<LabeledOption[]> {
+    return this.metaCache
+      .cached(TAG_OPTIONS_KEY, CACHE_TTL.options, async () => {
+        const seen = new Set<string>();
+        const collected: { option: LabeledOption; count: number }[] = [];
+        for (let page = 1; page <= TAG_MAX_PAGES; page++) {
+          const data = await this.api.query<{ queryTags?: { edges?: TagEntry[] | null } | null }>(
+            API_HASH.tags,
+            { limit: TAG_PAGE_SIZE, page }
+          );
+          const edges = data.queryTags?.edges ?? [];
+          for (const entry of edges) {
+            const slug = entry.slug?.trim();
+            if (!slug || !slug.includes(":") || seen.has(slug)) continue;
+            seen.add(slug);
+            const title =
+              entry.name?.trim() ||
+              slug.replace(/^[^:]+:/, "").replace(/_/g, " ");
+            collected.push({
+              option: { id: slug, title },
+              count: entry.mangaCount ?? 0,
+            });
+          }
+          if (edges.length < TAG_PAGE_SIZE) break;
+        }
+        if (!collected.length) throw new Error("MKissa returned no tag options.");
+        return collected
+          .sort((a, b) => b.count - a.count || a.option.title.localeCompare(b.option.title))
+          .map(({ option }) => option);
+      })
+      .catch(() => FALLBACK_TAG_OPTIONS);
   }
 
   private async browse(
@@ -384,6 +471,8 @@ export default class Mkissa implements Delegate {
       sortBy?: string;
       genres?: string[];
       excludeGenres?: string[];
+      tags?: string[];
+      excludeTags?: string[];
       country?: string;
       allowAdult: boolean;
       allowUnknown: boolean;
@@ -403,6 +492,8 @@ export default class Mkissa implements Delegate {
     if (args.sortBy) search.sortBy = args.sortBy;
     if (args.genres?.length) search.genres = args.genres;
     if (args.excludeGenres?.length) search.excludeGenres = args.excludeGenres;
+    if (args.tags?.length) search.tags = args.tags;
+    if (args.excludeTags?.length) search.excludeTags = args.excludeTags;
     // countryOrigin is an argument of the mangas query, not a SearchInput field.
     const variables: Record<string, unknown> = {
       search,

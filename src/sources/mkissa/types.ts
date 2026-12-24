@@ -48,6 +48,14 @@ export type MangaList = {
   edges?: Manga[] | null;
 };
 
+/** Entry from the `queryTags` persisted query. */
+export type TagEntry = {
+  slug?: string | null;
+  name?: string | null;
+  tagType?: string | null;
+  mangaCount?: number | null;
+};
+
 export type PopularCard = {
   _id: string;
   name?: string | null;

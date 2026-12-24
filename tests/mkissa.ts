@@ -7,7 +7,9 @@ import {
   PREF_COUNTRY,
   PREF_DENY_ECCHI,
   PREF_EXCLUDE_GENRES,
+  PREF_EXCLUDE_TAGS,
   PREF_GENRES,
+  PREF_TAGS,
 } from "../src/sources/mkissa/constants";
 import { runWhenDirect } from "./support";
 
@@ -22,6 +24,8 @@ export async function testMkissa(): Promise<void> {
   const defaultPrefs = {
     [PREF_GENRES]: { include: [], exclude: [] },
     [PREF_EXCLUDE_GENRES]: { include: [], exclude: [] },
+    [PREF_TAGS]: { include: [], exclude: [] },
+    [PREF_EXCLUDE_TAGS]: { include: [], exclude: [] },
     [PREF_COUNTRY]: "",
     [PREF_ALLOW_ADULT]: false,
     [PREF_ALLOW_UNKNOWN]: false,
@@ -36,7 +40,15 @@ export async function testMkissa(): Promise<void> {
   for (const id of Object.keys(defaultPrefs)) {
     if (!settingIds.includes(id)) throw new Error(`Missing MKissa setting: ${id}`);
   }
-  const searchFilterIds = (await mkissa.getSearchFilters()).map((filter) => filter.id);
+  const searchFilters = await mkissa.getSearchFilters();
+  const searchFilterIds = searchFilters.map((filter) => filter.id);
+  if (!searchFilterIds.includes("tags")) {
+    throw new Error("Expected MKissa tags search filter");
+  }
+  const tagFilter = searchFilters.find((filter) => filter.id === "tags");
+  if (!tagFilter || tagFilter.kind.select?.props.exclude !== true || !tagFilter.kind.select.props.options.length) {
+    throw new Error("Expected MKissa tags search filter to support excluding");
+  }
   if (["allowAdult", "allowUnknown", "denyEcchi"].some((id) => searchFilterIds.includes(id))) {
     throw new Error("Expected MKissa visibility toggles to live only in source settings");
   }
@@ -44,6 +56,8 @@ export async function testMkissa(): Promise<void> {
   await mkissa.onFormSubmitted("test", {
     [PREF_GENRES]: { include: ["Action"], exclude: [] },
     [PREF_EXCLUDE_GENRES]: { include: ["Cars"], exclude: [] },
+    [PREF_TAGS]: { include: ["theme:isekai"], exclude: [] },
+    [PREF_EXCLUDE_TAGS]: { include: ["theme:loli"], exclude: [] },
     [PREF_COUNTRY]: "KR",
     [PREF_DENY_ECCHI]: true,
   });
@@ -72,14 +86,43 @@ export async function testMkissa(): Promise<void> {
   if (!savedExcludedGenres?.includes("Cars")) {
     throw new Error("Expected MKissa settings to save excluded genres");
   }
+  const tagView = savedSettings.sections.flatMap((section) => section.views).find(
+    (view) => (Object.values(view)[0] as { props?: { id?: string } })?.props?.id === PREF_TAGS
+  );
+  const savedTags = (tagView && Object.values(tagView)[0] as {
+    props?: { currentValue?: { include?: string[] } };
+  } | undefined)?.props?.currentValue?.include;
+  if (!savedTags?.includes("theme:isekai")) {
+    throw new Error("Expected MKissa settings to save included tags");
+  }
+  const excludeTagView = savedSettings.sections.flatMap((section) => section.views).find(
+    (view) => (Object.values(view)[0] as { props?: { id?: string } })?.props?.id === PREF_EXCLUDE_TAGS
+  );
+  const savedExcludedTags = (excludeTagView && Object.values(excludeTagView)[0] as {
+    props?: { currentValue?: { include?: string[] } };
+  } | undefined)?.props?.currentValue?.include;
+  if (!savedExcludedTags?.includes("theme:loli")) {
+    throw new Error("Expected MKissa settings to save excluded tags");
+  }
 
-  console.log("Checking excluded genres in the Popular feed...");
+  const contentTagIds = async (id: string): Promise<string[]> => {
+    const content = await mkissa.getContent(id);
+    return (content.properties?.find((section) => section.id === "tags")?.tags ?? []).map(
+      (tag) => tag.id
+    );
+  };
+
+  console.log("Checking excluded genres and tags in the Popular feed...");
   const filteredPopular = await mkissa.getItemList({ key: "popular" }, 1);
   if (!filteredPopular.items.length) throw new Error("Expected MKissa Popular results with genre exclusion enabled");
   for (const item of filteredPopular.items.slice(0, 3)) {
     const content = await mkissa.getContent(item.id);
     if (content.genres?.some((genre) => genre.title.toLocaleLowerCase() === "cars")) {
       throw new Error(`MKissa Popular feed returned excluded Cars: ${item.title}`);
+    }
+    const tags = await contentTagIds(item.id);
+    if (tags.some((tag) => tag.toLocaleLowerCase() === "theme:loli" || tag.toLocaleLowerCase() === "loli")) {
+      throw new Error(`MKissa Popular feed returned excluded tag: ${item.title}`);
     }
   }
   await mkissa.onFormSubmitted("reset", defaultPrefs);
@@ -107,6 +150,26 @@ export async function testMkissa(): Promise<void> {
   );
   console.log("Filtered hits:", filtered.items.length);
   if (filtered.items.length === 0) throw new Error("Expected filtered MKissa results");
+
+  const tagFiltered = await mkissa.getSearchResults(
+    {
+      query: "",
+      filters: { tags: { include: ["theme:full_color"], exclude: ["theme:loli"] } },
+      sort: { key: "Popular" },
+    },
+    1
+  );
+  console.log("Tag-filtered hits:", tagFiltered.items.length);
+  if (tagFiltered.items.length === 0) throw new Error("Expected MKissa tag-filtered results");
+  for (const item of tagFiltered.items.slice(0, 3)) {
+    const tags = (await contentTagIds(item.id)).map((tag) => tag.toLocaleLowerCase());
+    if (tags.includes("theme:loli") || tags.includes("loli")) {
+      throw new Error(`MKissa tag filter returned excluded Loli: ${item.title}`);
+    }
+    if (!tags.includes("theme:full_color") && !tags.includes("format:full_color") && !tags.includes("full color")) {
+      throw new Error(`MKissa tag filter returned item without Full Color: ${item.title}`);
+    }
+  }
 
   const korean = await mkissa.getSearchResults(
     { query: "", filters: { country: "KR" } },

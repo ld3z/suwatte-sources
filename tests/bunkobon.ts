@@ -86,6 +86,31 @@ export async function testBunkobon(): Promise<void> {
     throw new Error(`Expected JA variant to stay scoped to cat=jp, got ${jaClampedPath}`);
   }
 
+  console.log("\n0b. Checking volume chapter titles (series name stripped)...");
+  const { toChapters } = await import("../src/sources/bunkobon/parsers");
+  const syntheticChapters = toChapters(
+    {
+      id: 1,
+      title: "Example Series",
+      books: [
+        { id: 1, title: "Example Series: Volume 1", sort_order: 1 },
+        { id: 2, title: "Example Series, Vol. 2: The Hidden Subtitle", sort_order: 2 },
+        { id: 3, title: "Example Series Vol. 3", sort_order: 3 },
+        { id: 4, title: "Completely Different Volume Title", sort_order: 4 },
+      ],
+    } as any,
+    "en"
+  );
+  const syntheticTitles = new Map(syntheticChapters.map((c) => [c.id, c.title]));
+  if (
+    syntheticTitles.get("1") !== "Volume 1" ||
+    syntheticTitles.get("2") !== "Volume 2: The Hidden Subtitle" ||
+    syntheticTitles.get("3") !== "Volume 3" ||
+    syntheticTitles.get("4") !== "Volume 4: Completely Different Volume Title"
+  ) {
+    throw new Error(`Unexpected synthetic volume titles: ${JSON.stringify([...syntheticTitles])}`);
+  }
+
   console.log("\n1. Testing getHomePage...");
   const home = await allSource.getHomePage();
   console.log("Feeds count:", home.feeds.length);
@@ -173,10 +198,12 @@ export async function testBunkobon(): Promise<void> {
   if (
     latest.isSpecial !== true ||
     latest.volume !== undefined ||
-    latest.title !== `Volume ${latest.number}`
+    latest.title !== `Volume ${latest.number}` ||
+    chapters.some((c) => c.title?.toLowerCase().includes(content.title.toLowerCase())) ||
+    latest.acquisitions?.[0]?.title !== latest.title
   ) {
     throw new Error(
-      `Expected volume chapter to use isSpecial: true with "Volume <n>" title, got ${JSON.stringify(latest)}`
+      `Expected volume chapters to use isSpecial: true with "<Volume n>[: subtitle]" only, got ${JSON.stringify(latest)}`
     );
   }
   const epub = oldest.acquisitions?.[0];

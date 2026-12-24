@@ -259,7 +259,7 @@ export default class Bunkobon implements Delegate {
     }
 
     const series = await this.fetchSeries(decoded.id, decoded.lang);
-    return toChapters(series.books ?? [], decoded.lang);
+    return toChapters(series, decoded.lang);
   }
 
   // =============================== Settings ===============================

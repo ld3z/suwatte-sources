@@ -409,9 +409,11 @@ function parseStatus(status?: string | null): ContentStatus {
  * Each chapter carries a direct EPUB Acquisition pointing at `/api/reader-epub`.
  */
 export function toChapters(
-  books: BunkobonBookSummary[],
+  series: BunkobonSeriesResponse,
   lang: BunkobonLang
 ): Chapter[] {
+  const books = Array.isArray(series.books) ? series.books : [];
+  const seriesTitles = collectSeriesTitles(series);
   const isoLang = langToIso(lang);
 
   const ordered = books
@@ -452,6 +454,9 @@ export function toChapters(
         ? book.title || book.title_orig
         : book.title || book.romaji || book.title_orig
       )?.trim() || volumeTitle;
+    // Show only the volume number and the volume-specific subtitle, never the
+    // series name repeated from the content page.
+    const chapterTitle = formatVolumeTitle(fullTitle, volumeTitle, seriesTitles);
 
     const releaseDate = resolveBookDate(book, lang);
 
@@ -459,9 +464,9 @@ export function toChapters(
       id: String(book.id),
       index: 0,
       number: volumeNumber,
-      // Promote volume title as the row heading instead of "Vol. X, Chapter Y".
+      // Promote the volume title as the row heading instead of "Vol. X, Chapter Y".
       isSpecial: true,
-      title: volumeTitle,
+      title: chapterTitle,
       language: isoLang,
       date: releaseDate,
       webUrl: bookWebUrl(book.id, lang),
@@ -470,7 +475,7 @@ export function toChapters(
         {
           id: `${lang}:${book.id}`,
           format: AcquisitionFormat.EPUB,
-          title: volumeTitle,
+          title: chapterTitle,
           fileName: sanitizeEpubFileName(fullTitle, book.id),
           request: {
             url: epubDownloadUrl(book.id, lang),
@@ -487,6 +492,83 @@ export function toChapters(
   });
 
   return chapters;
+}
+
+function collectSeriesTitles(series: BunkobonSeriesResponse): string[] {
+  const candidates: (string | null | undefined)[] = [
+    series.title,
+    series.romaji,
+    series.title_orig,
+    series.romaji_orig,
+    ...(series.aliases?.split(/\r?\n|;/) ?? []),
+    ...(series.titles ?? []).flatMap((entry) => [entry.title, entry.romaji]),
+  ];
+  const seen = new Set<string>();
+  const titles: string[] = [];
+  for (const raw of candidates) {
+    const cleaned = raw?.trim();
+    if (!cleaned) continue;
+    const key = normalizeTitleForMatch(cleaned);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    titles.push(cleaned);
+  }
+  // Match longer names first so "86--EIGHTY-SIX" wins over "86".
+  return titles.sort((a, b) => b.length - a.length);
+}
+
+/** Combines the volume number with any distinct subtitle, minus the series name. */
+function formatVolumeTitle(
+  fullTitle: string,
+  volumeTitle: string,
+  seriesTitles: string[]
+): string {
+  let rest = stripSeriesTitlePrefix(fullTitle, seriesTitles);
+  // Also tolerate a volume marker at the very end when no series prefix matched.
+  rest = rest.replace(
+    /\s*[-:–—,]?\s*(?:(?:Vol(?:ume)?\.?|Book|Part)\s*\d+(?:\.\d+)?|第\s*\d+(?:\.\d+)?\s*巻)\s*$/i,
+    ""
+  );
+  rest = stripVolumeMarker(rest);
+  return rest ? `${volumeTitle}: ${rest}` : volumeTitle;
+}
+
+function stripSeriesTitlePrefix(title: string, seriesTitles: string[]): string {
+  for (const seriesTitle of seriesTitles) {
+    const needle = normalizeTitleForMatch(seriesTitle);
+    if (!needle) continue;
+
+    for (let i = 1; i <= title.length; i++) {
+      const prefix = normalizeTitleForMatch(title.slice(0, i));
+      if (prefix !== needle && !needle.startsWith(prefix)) break;
+      if (prefix !== needle) continue;
+
+      const rest = title.slice(i);
+      // Require a separator or end-of-string so partial words are not chopped.
+      if (!rest || /^[\s\-:–—,.:：;·/()[\]]/.test(rest)) {
+        return rest.trim();
+      }
+    }
+  }
+  return title.trim();
+}
+
+function stripVolumeMarker(value: string): string {
+  return value
+    .replace(
+      /^[\s\-:–—,.:：;]*(?:(?:Vol(?:ume)?|Book|Part|Ep(?:isode)?)\.?\s*(?:No\.?\s*)?\d+(?:\.\d+)?|第\s*\d+(?:\.\d+)?\s*巻|#\s*\d+(?:\.\d+)?|\d+(?:\.\d+)?)/i,
+      ""
+    )
+    .replace(/^[\s\-:–—,.:：;·]+/, "")
+    .trim();
+}
+
+function normalizeTitleForMatch(value: string): string {
+  return value
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
 }
 
 function extractVolumeNumber(book: BunkobonBookSummary): number | null {

@@ -4,7 +4,7 @@ import { BASE_URL } from "./constants";
 export const info: SourceInfo = {
   id: "en.ldez.webnex",
   name: "Webnex",
-  version: 1.9,
+  version: 2.0,
   website: BASE_URL,
   languages: ["en"],
   rating: ContentRating.MATURE,

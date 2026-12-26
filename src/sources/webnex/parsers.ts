@@ -1155,13 +1155,251 @@ export function toChapters(
 
 // ================================ Reader ================================
 
+const BASE64_ALPHABET =
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+function decodeBase64(value: string): Uint8Array {
+  const clean = value
+    .replace(/\s+/g, "")
+    .replace(/-/g, "+")
+    .replace(/_/g, "/")
+    .replace(/=+$/, "");
+  if (!/^[A-Za-z0-9+/]*$/.test(clean) || clean.length % 4 === 1) {
+    throw new Error("Invalid base64 page payload.");
+  }
+  const padded = clean + "===".slice((clean.length + 3) % 4);
+  const bytes = new Uint8Array((padded.length * 3) / 4);
+  let index = 0;
+  for (let i = 0; i < padded.length; i += 4) {
+    const a = BASE64_ALPHABET.indexOf(padded[i]);
+    const b = BASE64_ALPHABET.indexOf(padded[i + 1]);
+    const c = padded[i + 2] === "=" ? 0 : BASE64_ALPHABET.indexOf(padded[i + 2]);
+    const d = padded[i + 3] === "=" ? 0 : BASE64_ALPHABET.indexOf(padded[i + 3]);
+    const n = (a << 18) | (b << 12) | (c << 6) | d;
+    bytes[index++] = (n >> 16) & 0xff;
+    if (padded[i + 2] !== "=") bytes[index++] = (n >> 8) & 0xff;
+    if (padded[i + 3] !== "=") bytes[index++] = n & 0xff;
+  }
+  return bytes.subarray(0, index);
+}
+
+function decodeUtf8(bytes: Uint8Array): string {
+  let out = "";
+  let i = 0;
+  while (i < bytes.length) {
+    const b = bytes[i++];
+    if (b < 0x80) {
+      out += String.fromCharCode(b);
+    } else if ((b & 0xe0) === 0xc0) {
+      const b2 = bytes[i++];
+      out += String.fromCharCode(((b & 0x1f) << 6) | (b2 & 0x3f));
+    } else if ((b & 0xf0) === 0xe0) {
+      const b2 = bytes[i++];
+      const b3 = bytes[i++];
+      out += String.fromCharCode(
+        ((b & 0x0f) << 12) | ((b2 & 0x3f) << 6) | (b3 & 0x3f)
+      );
+    } else {
+      const b2 = bytes[i++];
+      const b3 = bytes[i++];
+      const b4 = bytes[i++];
+      const cp =
+        (((b & 0x07) << 18) |
+          ((b2 & 0x3f) << 12) |
+          ((b3 & 0x3f) << 6) |
+          (b4 & 0x3f)) -
+        0x10000;
+      out += String.fromCharCode(0xd800 + (cp >> 10), 0xdc00 + (cp & 0x3ff));
+    }
+  }
+  return out;
+}
+
+function decodeHtmlText(html: string): string {
+  return html
+    .replace(/<[^>]*>/g, "")
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) =>
+      String.fromCharCode(parseInt(hex, 16))
+    )
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(parseInt(dec, 10)))
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+}
+
+function resolvePathname(href: string): string {
+  const pathOnly = href.split(/[?#]/)[0];
+  const segments = pathOnly.split("/");
+  const out: string[] = [];
+  for (const seg of segments) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") out.pop();
+    else out.push(seg);
+  }
+  return `/${out.join("/")}`;
+}
+
 /**
- * Extracts the per-chapter signed `wnx_reader_v2` token embedded by Webnex in
- * document-navigation responses for `/read/<slug>`.
+ * Evaluates the obfuscated cookie-setter IIFEs returned by `/read/<slug>/open`
+ * without `eval` or a DOM, producing the `wnx_reader_v3` and `wnx_web` cookies
+ * required by `/read/<slug>/pages`.
  */
-export function extractReaderCookie(html: string): string | null {
-  const match = html.match(/wnx_reader_v2=([^"'\\;\s]+)/);
-  return match ? match[1] : null;
+export function extractReaderCookies(
+  script: string
+): { name: string; value: string }[] {
+  const cookies: { name: string; value: string }[] = [];
+  const blockPattern = /\(function\(\)\{([\s\S]*?)\}\)\(\)/g;
+
+  for (const match of script.matchAll(blockPattern)) {
+    const body = match[1];
+    const dataMatch = body.match(
+      /="([^"]*)"\.split\("([^"]*)"\)\.map\(function\(v\)\{return parseInt\(v,(\d+)\)-(\d+)\}\)/
+    );
+    if (!dataMatch) continue;
+
+    const [, rawPayload, sep, radixStr, offsetStr] = dataMatch;
+    const radix = Number(radixStr);
+    const offset = Number(offsetStr);
+    const arr = rawPayload
+      .split(sep)
+      .filter((part) => part.length > 0)
+      .map((part) => parseInt(part, radix) - offset);
+
+    const innerHtmlMatch = body.match(/\.innerHTML="([^"]*)"/);
+    const hrefMatch = body.match(/\.href="([^"]*)"/);
+    const text = innerHtmlMatch ? decodeHtmlText(innerHtmlMatch[1]) : "";
+    const pathname = hrefMatch ? resolvePathname(hrefMatch[1]) : "";
+
+    const headerEnd = Math.max(
+      dataMatch.index! + dataMatch[0].length,
+      innerHtmlMatch ? innerHtmlMatch.index! + innerHtmlMatch[0].length : 0,
+      hrefMatch ? hrefMatch.index! + hrefMatch[0].length : 0
+    );
+    const endIdx = body.search(/for\([^)]*\)\w+\+=String\.fromCharCode/);
+    if (endIdx < headerEnd) {
+      throw new Error(
+        "Webnex reader cookie script format changed (missing output loop)."
+      );
+    }
+
+    const transformSection = body.slice(headerEnd, endIdx);
+    const opPattern =
+      /for\([^)]*\)\w+\[\w+\]\^=\w+\.(textContent|pathname)\.charCodeAt\(\w+%(\d+)\)\^\w+\.(textContent|pathname)\.charCodeAt\(\w+%(\d+)\)|for\([^)]*\)\w+\[\w+\]\^=\w+\*(\d+)&255|for\([^)]*\)\w+\[\w+\]\^=(\d+)|for\([^)]*\)\w+\[\w+\]=\w+\[\w+\]\+(\d+)&255|for\([^)]*\)\w+\[\w+\]=\(\w+\[\w+\]>>(\d+)\|\w+\[\w+\]<<(\d+)\)&255|for\([^)]*\)\w+\[\w+\]\^=\w+\[\w+-1\];\w+\[0\]\^=(\d+)|\w+\.reverse\(\)/g;
+
+    let pos = 0;
+    for (const op of transformSection.matchAll(opPattern)) {
+      const gap = transformSection.slice(pos, op.index).replace(/;+/g, "").trim();
+      if (gap) {
+        throw new Error(
+          `Webnex reader cookie script format changed (unrecognized op: ${gap}).`
+        );
+      }
+      pos = op.index! + op[0].length;
+
+      if (op[1] !== undefined) {
+        const srcA = op[1] === "textContent" ? text : pathname;
+        const modA = Number(op[2]);
+        const srcB = op[3] === "textContent" ? text : pathname;
+        const modB = Number(op[4]);
+        for (let i = 0; i < arr.length; i++) {
+          arr[i] ^= srcA.charCodeAt(i % modA) ^ srcB.charCodeAt(i % modB);
+        }
+      } else if (op[5] !== undefined) {
+        const mul = Number(op[5]);
+        for (let i = 0; i < arr.length; i++) arr[i] ^= (i * mul) & 255;
+      } else if (op[6] !== undefined) {
+        const k = Number(op[6]);
+        for (let i = 0; i < arr.length; i++) arr[i] ^= k;
+      } else if (op[7] !== undefined) {
+        const add = Number(op[7]);
+        for (let i = 0; i < arr.length; i++) arr[i] = (arr[i] + add) & 255;
+      } else if (op[8] !== undefined) {
+        const r = Number(op[8]);
+        const l = Number(op[9]);
+        for (let i = 0; i < arr.length; i++) {
+          arr[i] = ((arr[i] >> r) | (arr[i] << l)) & 255;
+        }
+      } else if (op[10] !== undefined) {
+        const k0 = Number(op[10]);
+        for (let i = arr.length - 1; i > 0; i--) arr[i] ^= arr[i - 1];
+        arr[0] ^= k0;
+      } else {
+        arr.reverse();
+      }
+    }
+
+    const tail = transformSection.slice(pos).replace(/;+/g, "").trim();
+    if (tail) {
+      throw new Error(
+        `Webnex reader cookie script format changed (unrecognized trailing op: ${tail}).`
+      );
+    }
+
+    const rawCookie = arr.map((code) => String.fromCharCode(code & 255)).join("");
+    const pair = rawCookie.split(";")[0] ?? "";
+    const eq = pair.indexOf("=");
+    if (eq > 0) {
+      cookies.push({
+        name: pair.slice(0, eq).trim(),
+        value: pair.slice(eq + 1).trim(),
+      });
+    }
+  }
+
+  return cookies;
+}
+
+/**
+ * Decodes the v3 `/read/<slug>/pages?f=3` response payload (`{ s, d }`),
+ * seeded by FNV-1a(`"${s}|${readPath}"`) feeding Mulberry32. Also accepts
+ * plain `{ pages }` responses as a fallback.
+ */
+export function decodeReaderPages(
+  payload: unknown,
+  readPath: string
+): { pages: string[]; message?: string } {
+  const record =
+    payload && typeof payload === "object"
+      ? (payload as Record<string, unknown>)
+      : {};
+  const message =
+    typeof record.message === "string" && record.message
+      ? record.message
+      : undefined;
+
+  if (typeof record.d === "string" && typeof record.s === "string") {
+    const key = `${record.s}|${readPath}`;
+    let h = 0x811c9dc5;
+    for (let i = 0; i < key.length; i++) {
+      h = Math.imul(h ^ key.charCodeAt(i), 0x1000193) >>> 0;
+    }
+    const nextByte = (): number => {
+      h = (h + 0x6d2b79f5) >>> 0;
+      let e = Math.imul(h ^ (h >>> 15), 1 | h);
+      e = (e + Math.imul(e ^ (e >>> 7), 61 | e)) ^ e;
+      return ((e ^ (e >>> 14)) >>> 0) & 255;
+    };
+    const bytes = decodeBase64(record.d);
+    for (let i = 0; i < bytes.length; i++) {
+      bytes[i] ^= nextByte();
+    }
+    const parsed: unknown = JSON.parse(decodeUtf8(bytes));
+    if (!Array.isArray(parsed) || parsed.some((p) => typeof p !== "string")) {
+      throw new Error("Unreadable Webnex page list.");
+    }
+    return { pages: parsed, message };
+  }
+
+  if (Array.isArray(record.pages)) {
+    return {
+      pages: record.pages.filter((p): p is string => typeof p === "string"),
+      message,
+    };
+  }
+
+  return { pages: [], message };
 }
 
 export function toChapterPages(pages: string[]): ChapterPage[] {

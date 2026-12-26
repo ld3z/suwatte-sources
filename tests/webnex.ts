@@ -7,7 +7,8 @@ import Webnex from "../src/sources/webnex";
 import { FEEDS } from "../src/sources/webnex/constants";
 import {
   cardToItem,
-  extractReaderCookie,
+  decodeReaderPages,
+  extractReaderCookies,
   loadStreamedHtml,
   parseBrowseHtml,
   parseChapterList,
@@ -333,19 +334,58 @@ export async function testWebnex(): Promise<void> {
     }
   }
 
-  const readerHtml = `<script>document.cookie=["wnx_reader_v2=1797544109.iRQlitLEw6SGa0yS","Max-Age=21600","Path=/read/a-b"].join("; ")</script>`;
-  const pages = toChapterPages([
+  // Captured `/read/<slug>/open` script: verifies every transform op without eval.
+  const openScript = `(function(){var fdik=document.createElement("p"),rlyo=document.createElement("a"),shw,eyt="",uta="215_2d7_220_220_24g_203_23c_22d_219_288_2c7_2c8_1h8_29h_27h_28g_240_22f_2d5_25g_24c_22c_207_245_26f_238_26h_2bh_263_201_284_22e_253_229_212_282_24b_2b3_2c3_2d0_21b_2c1_242_28g_216_209_29c_28f_296_2c9_235_28c_286_2cd_209_250_2d3_25h_2c3_24f_241_2ba_245_269_2cf_24h_2ac_273_1hc_2c0_21h_212_239_26g_22h_24f_221_2c8_22a_206_284_29e_23f_2cb_1hf_233_298_2b7_243_2c4_2b3_2c0_24b_273_25e_296_225_23c_2ba_2b4_2ac_2c6_20b_234_2a0_25a_2af_229_231_1h6_296_2ab_22g_202_2c1_257_2aa_210_2bc_291_223_1he_2ag_292_205_2b8_20d_2ag_291_1hb_24d_288_206_24g_2bd_296_290".split("_").map(function(v){return parseInt(v,18)-635});rlyo.href="/ghzj/gjmyj/../pta";fdik.innerHTML="&#116;&#111;&#x65;<u>&#120;&#111;&#105;&#100;&#x70;&#113;&#108;&#120;</u>";for(shw=0;shw<uta.length;shw++)uta[shw]^=fdik.textContent.charCodeAt(shw%11)^rlyo.pathname.charCodeAt(shw%9);for(shw=0;shw<uta.length;shw++)uta[shw]=uta[shw]+103&255;for(shw=0;shw<uta.length;shw++)uta[shw]^=37;for(shw=uta.length;shw--;)uta[shw]=(uta[shw]>>1|uta[shw]<<7)&255;for(shw=0;shw<uta.length;shw++)uta[shw]^=shw*185&255;uta.reverse();for(shw=uta.length;shw--;)uta[shw]=(uta[shw]>>2|uta[shw]<<6)&255;for(shw=0;shw<uta.length;shw++)eyt+=String.fromCharCode(uta[shw]);document.cookie=eyt})();(function(){var vrch=document.createElement("i"),lo=document.createElement("a"),irx,vpg="",uvp="1d6_1dc_139_125_154_145_1d1_15f_1d3_1a6_17h_19g_18j_13e_1d8_125_1dg_186_159_1c9_1bb_1b7_156_13d_165_149_13f_12i_1bh_1bd_144_165_184_1a6_15j_1d4_178_149_18i_12c_19b_155_1b4_18b_139_179_1a5_16e_1dc_16a_15d_1c4_1ag_1ee_131_1c0_199_144_1a4_12h_19e_189_18f_137_1e5_16i_19b_128_1eg_1a5_129_18a_133_16i_13h_1bi_122_17c_1e0_125_1ad_13g_18b_123_123_14h_1a1_1c1_16d_181_1b0_1a1_137_142_1ci_1de_16i_1dc_15d_12h_1ee_150_19i_139_19a_16i_1ah".split("_").map(function(v){return parseInt(v,20)-442});lo.href="/uhqu/uynww/../xno";vrch.innerHTML="&#x6d;&#x62;&#x78;<u>&#110;&#114;&#x78;&#x77;&#x6c;&#x75;</u>";for(irx=0;irx<uvp.length;irx++)uvp[irx]^=vrch.textContent.charCodeAt(irx%9)^lo.pathname.charCodeAt(irx%9);uvp.reverse();uvp.reverse();for(irx=0;irx<uvp.length;irx++)uvp[irx]=uvp[irx]+6&255;for(irx=uvp.length;irx--;)uvp[irx]=(uvp[irx]>>6|uvp[irx]<<2)&255;for(irx=0;irx<uvp.length;irx++)uvp[irx]=uvp[irx]+240&255;for(irx=uvp.length-1;irx>0;irx--)uvp[irx]^=uvp[irx-1];uvp[0]^=70;for(irx=0;irx<uvp.length;irx++)uvp[irx]^=irx*144&255;for(irx=0;irx<uvp.length;irx++)uvp[irx]^=163;for(irx=0;irx<uvp.length;irx++)vpg+=String.fromCharCode(uvp[irx]);document.cookie=vpg})();`;
+  const readerCookies = extractReaderCookies(openScript);
+  if (
+    readerCookies.length !== 2 ||
+    readerCookies[0].name !== "wnx_reader_v3" ||
+    !readerCookies[0].value.includes(".") ||
+    readerCookies[1].name !== "wnx_web" ||
+    !readerCookies[1].value.includes(".")
+  ) {
+    throw new Error(
+      `Expected Webnex reader cookie decoder to extract wnx_reader_v3 and wnx_web, got ${JSON.stringify(readerCookies)}`
+    );
+  }
+
+  // Round-trip test for v3 `{ s, d }` page-list decoder (FNV-1a + Mulberry32).
+  const samplePages = [
     "https://images.webnex.cc/catalog/v1/chapter-pages/01.webp",
     "/api/image/official/token123/001.webp",
-  ]);
+  ];
+  const sampleReadPath = "/read/abcde12345-xyz67890";
+  const sampleSeed = "seed123";
+  const encodeV3 = (urls: string[], seed: string, readPath: string): string => {
+    const key = `${seed}|${readPath}`;
+    let h = 0x811c9dc5;
+    for (let i = 0; i < key.length; i++) {
+      h = Math.imul(h ^ key.charCodeAt(i), 0x1000193) >>> 0;
+    }
+    const raw = Buffer.from(JSON.stringify(urls), "utf8");
+    for (let i = 0; i < raw.length; i++) {
+      h = (h + 0x6d2b79f5) >>> 0;
+      let e = Math.imul(h ^ (h >>> 15), 1 | h);
+      e = (e + Math.imul(e ^ (e >>> 7), 61 | e)) ^ e;
+      raw[i] ^= ((e ^ (e >>> 14)) >>> 0) & 255;
+    }
+    return raw.toString("base64");
+  };
+  const decodedV3 = decodeReaderPages(
+    { v: 3, s: sampleSeed, d: encodeV3(samplePages, sampleSeed, sampleReadPath) },
+    sampleReadPath
+  );
+  const decodedPlain = decodeReaderPages({ pages: samplePages }, sampleReadPath);
+  const pages = toChapterPages(decodedV3.pages);
   if (
-    extractReaderCookie(readerHtml) !== "1797544109.iRQlitLEw6SGa0yS" ||
+    decodedV3.pages.length !== 2 ||
+    decodedPlain.pages.length !== 2 ||
     !parseRelativeDate("3h ago") ||
     loadStreamedHtml(browseFixture)(".sk-card").length !== 0 ||
     pages.length !== 2 ||
     pages[1].url !== "https://webnex.cc/api/image/official/token123/001.webp"
   ) {
-    throw new Error("Expected Webnex reader cookie and page URL helpers to work");
+    throw new Error("Expected Webnex reader cookie and page decoders to work");
   }
 
   console.log("\n3. Testing live Webnex catalogue, chapters, and reader...");

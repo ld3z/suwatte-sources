@@ -34,7 +34,8 @@ import {
 import { info } from "./info";
 import {
   cardToItem,
-  extractReaderCookie,
+  decodeReaderPages,
+  extractReaderCookies,
   loadStreamedHtml,
   normalizeListingTitle,
   parseBrowseHtml,
@@ -319,26 +320,27 @@ export default class Webnex implements Delegate {
       const readPath = `/read/${encodeURIComponent(slug)}`;
       const readUrl = `${BASE_URL}${readPath}`;
 
-      // Webnex embeds a short-lived signed `wnx_reader_v2` cookie in the HTML only
-      // when the reader route is fetched with browser document-navigation headers.
-      const readerResponse = await this.client.get(readPath, {
+      // Webnex issues short-lived signed cookies (`wnx_reader_v3` and `wnx_web`)
+      // from `/read/<slug>/open` as obfuscated inline JS, and requires same-origin
+      // Referer + Sec-Fetch headers on both requests.
+      const openResponse = await this.client.get(`${readPath}/open`, {
         headers: {
-          Referer: HOME_URL,
-          "Sec-Fetch-Dest": "document",
-          "Sec-Fetch-Mode": "navigate",
+          Accept: "*/*",
+          Referer: readUrl,
+          "Sec-Fetch-Dest": "script",
+          "Sec-Fetch-Mode": "no-cors",
           "Sec-Fetch-Site": "same-origin",
-          "Sec-Fetch-User": "?1",
         },
       });
 
-      const token = extractReaderCookie(await readerResponse.text());
-      if (!token) {
+      const readerCookies = extractReaderCookies(await openResponse.text());
+      if (!readerCookies.some((c) => c.name.startsWith("wnx_reader_"))) {
         throw new ChapterUnavailableError(
-          `Could not obtain reader token for ${readUrl}`
+          `Could not obtain reader cookies for ${readUrl}`
         );
       }
 
-      const pagesResponse = await this.client.get(`${readPath}/pages`, {
+      const pagesResponse = await this.client.get(`${readPath}/pages?f=3`, {
         headers: {
           Accept: "application/json, text/plain, */*",
           Referer: readUrl,
@@ -346,23 +348,13 @@ export default class Webnex implements Delegate {
           "Sec-Fetch-Mode": "cors",
           "Sec-Fetch-Site": "same-origin",
         },
-        cookies: [{ name: "wnx_reader_v2", value: token }],
+        cookies: readerCookies,
       });
 
-      const payload = (await pagesResponse.json()) as {
-        pages?: unknown;
-        message?: unknown;
-      };
-      const rawPages = Array.isArray(payload?.pages)
-        ? payload.pages.filter((p): p is string => typeof p === "string")
-        : [];
-
-      const pages = toChapterPages(rawPages);
+      const decoded = decodeReaderPages(await pagesResponse.json(), readPath);
+      const pages = toChapterPages(decoded.pages);
       if (pages.length === 0) {
-        const reason =
-          typeof payload?.message === "string" && payload.message
-            ? payload.message
-            : `Chapter pages unavailable: ${readUrl}`;
+        const reason = decoded.message || `Chapter pages unavailable: ${readUrl}`;
         throw new ChapterUnavailableError(reason);
       }
 

@@ -32,7 +32,8 @@ import {
   TYPE_OPTIONS,
 } from "./constants";
 import { CACHE_TTL, SourceCache } from "../../shared/cache";
-import { appHeaders, IMAGE_USER_AGENT } from "./fingerprint";
+import { cloudflareClientConfig, rethrowCloudflare } from "../../shared/cloudflare";
+import { appHeaders } from "./fingerprint";
 import { info } from "./info";
 import {
   prefersStrip,
@@ -58,7 +59,7 @@ import {
   AtsumaruSearchResponse,
   AtsumaruTag,
 } from "./types";
-import { isApiRequest, matchesHiddenKeyword } from "./utils";
+import { matchesHiddenKeyword } from "./utils";
 
 /** Matches the app's PREFETCH_FRESH window for reused chapter responses (5 minutes). */
 const PREFETCH_FRESH_MS = 5 * 60 * 1000;
@@ -66,25 +67,16 @@ const PREFETCH_FRESH_MS = 5 * 60 * 1000;
 export default class Atsumaru implements Delegate {
   static info: SourceInfo = info;
 
-  client = new HttpClient({
-    baseUrl: BASE_URL,
-    rateLimit: {
-      permits: 6,
-      period: 1,
-    },
-    headers: appHeaders(),
-  });
-
-  constructor() {
-    // The Android app uses its browser user agent for image bytes; API and
-    // search calls keep the AtsuAndroid user agent from the client config.
-    this.client.interceptors.request.use((request) => {
-      if (!isApiRequest(request.url)) {
-        request.headers.set("User-Agent", IMAGE_USER_AGENT);
-      }
-      return request;
-    });
-  }
+  client = new HttpClient(
+    cloudflareClientConfig(`${BASE_URL}/`, {
+      baseUrl: BASE_URL,
+      rateLimit: {
+        permits: 6,
+        period: 1,
+      },
+      headers: appHeaders(),
+    })
+  );
 
   /** Scanlator id -> name, per content id. */
   private scanlatorMapCache = new Map<string, Map<string, string>>();
@@ -245,7 +237,8 @@ export default class Atsumaru implements Delegate {
           ],
           isLastPage: true,
         };
-      } catch {
+      } catch (error) {
+        rethrowCloudflare(error);
         // Fall back to a normal search if the direct lookup fails.
       }
     }
@@ -340,7 +333,8 @@ export default class Atsumaru implements Delegate {
     try {
       const response = await this.client.get("/api/explore/availableFilters");
       return this.cache.set(key, await response.json<AtsumaruAvailableFilters>(), CACHE_TTL.options);
-    } catch {
+    } catch (error) {
+      rethrowCloudflare(error);
       // Keep the static fallback options if the request fails.
       return null;
     }
@@ -370,7 +364,8 @@ export default class Atsumaru implements Delegate {
         this.mangaInfoCache.set(contentId, data);
         return data;
       }
-    } catch {
+    } catch (error) {
+      rethrowCloudflare(error);
       // Fall back to the content-type reading mode when this endpoint fails.
     }
     return null;

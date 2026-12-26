@@ -1,5 +1,6 @@
 import emulate from "@suwatte/toolchain/emulator";
 import Atsumaru from "../src/sources/atsumaru";
+import { VERIFY_USER_AGENT } from "../src/shared/cloudflare";
 import { appHeaders, IMAGE_USER_AGENT } from "../src/sources/atsumaru/fingerprint";
 import { pageShapeContext, prefersStrip } from "../src/sources/atsumaru/parsers";
 import { buildSearchPath as buildAtsumaruSearchPath } from "../src/sources/atsumaru/search";
@@ -13,17 +14,17 @@ export async function testAtsumaru(): Promise<void> {
   console.log("==================================================");
   const comicSource = emulate(Atsumaru);
 
-  console.log("\n0. Checking app-style request headers & URL classification...");
+  console.log("\n0. Checking browser-style request headers & URL classification...");
   const headers = appHeaders();
   const ua = headers["User-Agent"];
-  if (!/^AtsuAndroid\/[\d.]+ \([^)]+; Android [\d.]+\)$/.test(ua)) {
-    throw new Error("Expected the app-style AtsuAndroid user agent");
-  }
-  if (!IMAGE_USER_AGENT.includes("Chrome/") || !IMAGE_USER_AGENT.includes("Mobile Safari/")) {
-    throw new Error("Expected a browser user agent for image requests");
+  if (ua !== VERIFY_USER_AGENT || IMAGE_USER_AGENT !== VERIFY_USER_AGENT) {
+    throw new Error("Expected the verification webview user agent for API and image requests");
   }
   if (headers["Sec-CH-UA"] || headers["Sec-Fetch-Site"] || headers["Content-Type"]) {
-    throw new Error("API requests should only set the app user agent");
+    throw new Error("API requests should only set the browser user agent");
+  }
+  if (comicSource.client.config.cloudflareResolutionURL !== "https://atsu.moe/") {
+    throw new Error("Expected the site home URL as the Cloudflare resolution URL");
   }
   if (
     !isApiRequest("https://atsu.moe/api/manga/info?mangaId=n86El") ||

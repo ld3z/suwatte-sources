@@ -205,8 +205,8 @@ importers:
         specifier: ^0.28.2
         version: 0.28.2
       tsx:
-        specifier: ^4.23.16
-        version: 4.23.16
+        specifier: ^4.23.18
+        version: 4.23.18
 
 packages:
 
@@ -1003,8 +1003,8 @@ packages:
     engines: {node: '>=16.20.0'}
     hasBin: true
 
-  tsx@4.23.16:
-    resolution: {integrity: sha512-AdAQF29QXfohymtFo7DAJVTfkiWrfPNVxlfs0vrS9Sly/FZfPBJRG308k51LNHY6lxPCdjIlxKwCGVY2kyqmKA==}
+  tsx@4.23.18:
+    resolution: {integrity: sha512-nnoZb/d0N0Ix36f3lezKPIpiT2LGhUkEHuxApoHhHr4O6qujuljcjdTKmkqPFUAUABUn5pT0BArUZVPMKDK5Wg==}
     engines: {node: '>=18.0.0'}
     hasBin: true
 
@@ -1746,7 +1746,7 @@ snapshots:
       '@tsrs/win32-arm64': 7.1.0
       '@tsrs/win32-x64': 7.1.0
 
-  tsx@4.23.16:
+  tsx@4.23.18:
     dependencies:
       esbuild: 0.28.2
     optionalDependencies:

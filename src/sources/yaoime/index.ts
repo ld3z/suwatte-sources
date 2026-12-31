@@ -34,6 +34,7 @@ import { decryptPageList } from "./crypto";
 import { info } from "./info";
 import {
   chapterUrl,
+  parseChapterPayload,
   parseChapters,
   parseContent,
   parseDeepLinkId,
@@ -160,7 +161,8 @@ export default class YaoiMe implements Delegate {
   // =============================== Chapters ===============================
 
   async getChapters(contentId: string): Promise<Chapter[]> {
-    return parseChapters(await this.fetchHtml(`/series/${contentId}`));
+    const html = await this.fetchHtml(`/series/${contentId}`);
+    return parseChapters(html, parseChapterPayload(html));
   }
 
   async getChapterPages(

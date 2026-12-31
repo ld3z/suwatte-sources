@@ -20,6 +20,9 @@ export interface ChapterGroup {
   key?: string;
   label: string;
   num: number;
+  numReal?: number;
+  extra?: boolean;
+  langs?: string[];
   createdAt?: number;
   variants: ChapterVariant[];
 }
@@ -28,6 +31,16 @@ export interface ChapterVariant {
   id: number;
   s: number;
   lang?: string;
+  nPages?: number;
+  b?: number;
+  createdAt?: number;
+}
+
+/** The chapter component's data in the Next.js RSC payload. */
+export interface ChapterPayload {
+  groups: ChapterGroup[];
+  sources?: Record<string, string>;
+  preferred?: number[];
 }
 
 export interface ReaderPage {
@@ -340,9 +353,6 @@ function parseReadingMode(type: ContentType, format: string): ReadingMode {
 
 // =============================== Chapters ===============================
 
-const NUMBERED_LABEL =
-  /^(?:vol(?:ume)?\.?\s*\d+(?:\.\d+)?\s*)?(?:chapter|chap|ch|episode|ep)\.?\s*\d+(?:\.\d+)?/i;
-
 /** Next.js RSC payload: concatenated `self.__next_f.push([1, "..."])` strings. */
 function flightData(html: string): string {
   let output = "";
@@ -391,7 +401,9 @@ function isChapterGroup(value: unknown): value is ChapterGroup {
 }
 
 function chapterNumber(group: ChapterGroup): number {
-  const fromKey = group.key?.match(/(?:^n:|@|:)(\d+(?:\.\d+)?)$/);
+  // `numReal: 0` marks unnumbered extras whose `num` is only an extra index.
+  if (group.numReal === 0) return -1;
+  const fromKey = group.key?.match(/^(?:n:|.*@)(\d+(?:\.\d+)?)$/);
   if (fromKey) return Number(fromKey[1]);
   return parseChapterLabel(group.label).number || group.num;
 }
@@ -402,67 +414,140 @@ function sourceName(key: string, occurrence: number, uploads: number): string | 
   return uploads > 1 ? `${name} (${occurrence})` : name;
 }
 
-/**
- * The HTML only renders the first chapter rows. The full list, including every
- * upload of each chapter, is the chapter component's data in the page payload.
- */
-export function parseChapters(html: string): Chapter[] {
+/** Reads the chapter component's data out of the page's RSC payload. */
+export function parseChapterPayload(html: string): ChapterPayload | undefined {
   const payload = flightData(html);
   const groupsMatch = /"groups"\s*:\s*\[/.exec(payload);
-  const groupsJson =
-    groupsMatch !== null
-      ? sliceJson(payload, payload.indexOf("[", groupsMatch.index))
-      : undefined;
-  if (groupsJson) {
-    const sourcesAt = payload.indexOf('"sources":{', groupsMatch?.index ?? 0);
-    const sourcesJson =
-      sourcesAt >= 0 ? sliceJson(payload, sourcesAt + '"sources":'.length) : undefined;
-    try {
-      const groups = (JSON.parse(groupsJson) as unknown[]).filter(isChapterGroup);
-      const sources: Record<string, string> = sourcesJson ? JSON.parse(sourcesJson) : {};
-      const chapters = groups.flatMap((group) => {
-        const variants = group.variants.filter(
-          (variant) => typeof variant?.id === "number" && typeof variant.s === "number"
-        );
-        const uploadsPerSource = new Map<number, number>();
-        for (const variant of variants) {
-          uploadsPerSource.set(variant.s, (uploadsPerSource.get(variant.s) ?? 0) + 1);
-        }
-        const numbered = new Map<number, number>();
-        const parsed = parseChapterLabel(group.label);
-        const number = chapterNumber(group);
-        const date = group.createdAt ? new Date(group.createdAt) : undefined;
-        const title = chapterTitle(group.label);
-        return variants.map((variant) => {
-          const key = sources[String(variant.s)] ?? "";
-          const occurrence = (numbered.get(variant.s) ?? 0) + 1;
-          numbered.set(variant.s, occurrence);
-          const name = sourceName(key, occurrence, uploadsPerSource.get(variant.s) ?? 0);
-          const id = `${variant.s}/${variant.id}`;
-          return {
-            id,
-            index: 0,
-            number,
-            volume: parsed.volume,
-            title,
-            language: languageCode(variant.lang),
-            date: date && !isNaN(date.getTime()) ? date : undefined,
-            webUrl: chapterUrl(id),
-            providers: name
-              ? [{ id: key || String(variant.s), name, links: [] }]
-              : undefined,
-          } satisfies Chapter;
+  if (!groupsMatch) return undefined;
+  const start = payload.indexOf("[", groupsMatch.index);
+  const groupsJson = sliceJson(payload, start);
+  if (!groupsJson) return undefined;
+
+  const objectAt = (key: string): string | undefined => {
+    const at = payload.indexOf(`"${key}":{`, groupsMatch.index);
+    return at >= 0 ? sliceJson(payload, at + `"${key}":`.length) : undefined;
+  };
+  const arrayAt = (key: string): string | undefined => {
+    const at = payload.indexOf(`"${key}":[`, groupsMatch.index);
+    return at >= 0 ? sliceJson(payload, at + `"${key}":`.length) : undefined;
+  };
+
+  try {
+    const groups = (JSON.parse(groupsJson) as unknown[]).filter(isChapterGroup);
+    if (!groups.length) return undefined;
+    const sourcesJson = objectAt("sources");
+    const preferredJson = arrayAt("preferred");
+    return {
+      groups,
+      sources: sourcesJson ? (JSON.parse(sourcesJson) as Record<string, string>) : undefined,
+      preferred: preferredJson ? (JSON.parse(preferredJson) as number[]) : undefined,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Dates on the rendered rows, keyed by chapter label, for groups with no timestamp. */
+function rowDates(html: string): Map<string, Date> {
+  const $ = load(html);
+  const dates = new Map<string, Date>();
+  $("a.hit[href*='/chapter/']").each((_, a) => {
+    const $a = $(a);
+    const label = ($a.find("b").first().text().trim() || $a.text().trim()).replace(/\s+/g, " ");
+    if (!label || dates.has(label)) return;
+    const $row = $a.parent();
+    const datetime = $row.find("time[datetime]").attr("datetime");
+    const date = datetime ? new Date(datetime) : parseAbsoluteDate($row.text());
+    if (date && !isNaN(date.getTime())) dates.set(label, date);
+  });
+  return dates;
+}
+
+function validDate(value?: number): Date | undefined {
+  if (!value || value <= 0) return undefined;
+  const date = new Date(value);
+  return !isNaN(date.getTime()) ? date : undefined;
+}
+
+function groupDate(group: ChapterGroup, dates: Map<string, Date>): Date | undefined {
+  return (
+    validDate(group.createdAt) ??
+    group.variants.map((variant) => validDate(variant.createdAt)).find(Boolean) ??
+    dates.get(group.label.trim().replace(/\s+/g, " "))
+  );
+}
+
+function pickVariant(variants: ChapterVariant[], preferred: number[] = []): ChapterVariant {
+  return (
+    variants.find((variant) => preferred.includes(variant.s)) ?? variants[0]
+  );
+}
+
+/**
+ * The HTML only renders the first chapter rows. The full list groups every
+ * upload ("variant") of a chapter under one row, so one Suwatte chapter is
+ * emitted per group, with the available scanlation sources as providers.
+ */
+export function parseChapters(html: string, payload = parseChapterPayload(html)): Chapter[] {
+  if (payload?.groups.length) {
+    const dates = rowDates(html);
+    const { groups, sources = {}, preferred = [] } = payload;
+    const chapters: Chapter[] = [];
+    const seenIds = new Set<string>();
+
+    for (const group of groups) {
+      const variants = group.variants.filter(
+        (variant) => typeof variant?.id === "number" && typeof variant.s === "number"
+      );
+      if (!variants.length) continue;
+      const primary = pickVariant(variants, preferred);
+      const id = `${primary.s}/${primary.id}`;
+      if (seenIds.has(id)) continue;
+      seenIds.add(id);
+
+      const parsed = parseChapterLabel(group.label);
+      const uploadsPerSource = new Map<number, number>();
+      for (const variant of variants) {
+        uploadsPerSource.set(variant.s, (uploadsPerSource.get(variant.s) ?? 0) + 1);
+      }
+      const numbered = new Map<number, number>();
+      const providers: NonNullable<Chapter["providers"]> = [];
+      const providerIds = new Set<string>();
+      for (const variant of variants) {
+        const key = sources[String(variant.s)] ?? "";
+        const occurrence = (numbered.get(variant.s) ?? 0) + 1;
+        numbered.set(variant.s, occurrence);
+        const name = sourceName(key, occurrence, uploadsPerSource.get(variant.s) ?? 0);
+        if (!name) continue;
+        const providerId = `${key || variant.s}-${occurrence}`;
+        if (providerIds.has(providerId)) continue;
+        providerIds.add(providerId);
+        providers.push({
+          id: providerId,
+          name,
+          links: [{ title: "Read", url: chapterUrl(`${variant.s}/${variant.id}`) }],
         });
+      }
+
+      chapters.push({
+        id,
+        index: 0,
+        number: chapterNumber(group),
+        volume: parsed.volume,
+        title: group.label.trim() || undefined,
+        language: languageCode(primary.lang ?? group.langs?.[0]),
+        date: groupDate(group, dates),
+        webUrl: chapterUrl(id),
+        providers: providers.length ? providers : undefined,
+        isSpecial: group.extra === true || undefined,
       });
-      // A duplicated variant (same upload id) must not produce a duplicate chapter.
-      const seenIds = new Set<string>();
-      const unique = chapters.filter((chapter) => !seenIds.has(chapter.id) && !!seenIds.add(chapter.id));
-      unique.forEach((chapter, index) => {
+    }
+
+    if (chapters.length) {
+      chapters.forEach((chapter, index) => {
         chapter.index = index;
       });
-      if (unique.length) return unique;
-    } catch {
-      // Fall back to the visible rows if the payload cannot be read.
+      return chapters;
     }
   }
   return parseVisibleChapters(html);
@@ -491,15 +576,16 @@ function parseVisibleChapters(html: string): Chapter[] {
       .text()
       .replace(/^#\d+\s*/, "")
       .trim();
+    const datetime = $row.find("time[datetime]").attr("datetime");
 
     chapters.push({
       id,
       index: 0,
       number: parsed.number,
       volume: parsed.volume,
-      title: parsed.title,
+      title: label,
       language: languageCode(flag.attr("title") || flag.attr("aria-label")),
-      date: parseAbsoluteDate($row.text()),
+      date: datetime ? new Date(datetime) : parseAbsoluteDate($row.text()),
       webUrl: chapterUrl(id),
       providers: source
         ? [{ id: source.toLowerCase().replace(/\s+/g, "-"), name: source, links: [] }]
@@ -511,15 +597,6 @@ function parseVisibleChapters(html: string): Chapter[] {
     chapter.index = index;
   });
   return chapters;
-}
-
-/** "Vol.2 Ch.1.5" is only a number; "Ch.5: The Fall" keeps the title. */
-function chapterTitle(label: string): string | undefined {
-  const prefix = NUMBERED_LABEL.exec(label);
-  if (!prefix) return label || undefined;
-  const rest = label.slice(prefix[0].length).trim();
-  if (!rest) return undefined;
-  return /^[-–—:]\s*(\D.*)$/.exec(rest)?.[1] ?? (rest ? label : undefined);
 }
 
 /**
@@ -610,21 +687,28 @@ export function parseReaderPage(html: string): ReaderPage {
 
 const BYTE_LIST = "(\\d{1,3}(?:,\\d{1,3}){31})";
 
-/** The script exports sealKey as a 32-byte list, sometimes XORed with a mask. */
+/**
+ * The reader exports the 32-byte sealKey from a Turbopack chunk, either as
+ * `"sealKey"` or `"O"`, sometimes XORed with a 32-byte mask.
+ */
 export function parseSealKey(script: string): string | undefined {
-  const at = script.indexOf('"sealKey"');
-  if (at < 0) return undefined;
-  const start = Math.max(0, script.lastIndexOf('"use strict"', at));
-  const module = script.slice(start, at + 400);
   const bytes = (list: string) => list.split(",").map(Number);
-  const keyList = new RegExp(`"sealKey",0,\\(\\)=>\\w*\\(?\\[${BYTE_LIST}\\]`).exec(module)?.[1];
-  if (!keyList) return undefined;
-  const maskName = /=>\w+\^(\w+)\[\w+\]/.exec(module)?.[1];
-  const maskList = maskName
-    ? new RegExp(`\\b${maskName}=\\[${BYTE_LIST}\\]`).exec(module)?.[1]
-    : undefined;
-  const mask = maskList ? bytes(maskList) : [];
-  return bytes(keyList)
-    .map((byte, index) => (byte ^ (mask[index] ?? 0)).toString(16).padStart(2, "0"))
-    .join("");
+  for (const match of script.matchAll(/"(?:sealKey|O)",0,\(\)\s*=>/g)) {
+    const at = match.index ?? 0;
+    const start = Math.max(0, script.lastIndexOf('"use strict"', at));
+    const module = script.slice(start, at + 120);
+    const keyList = new RegExp(
+      `"(?:sealKey|O)",0,\\s*\\(\\)\\s*=>\\s*\\w*\\(?\\[${BYTE_LIST}\\]`
+    ).exec(script.slice(at, at + 250))?.[1];
+    if (!keyList) continue;
+    const maskName = /\^\s*(\w+)\[\w+\]/.exec(module)?.[1];
+    const maskList = maskName
+      ? new RegExp(`\\b${maskName}=\\[${BYTE_LIST}\\]`).exec(module)?.[1]
+      : undefined;
+    const mask = maskList ? bytes(maskList) : [];
+    return bytes(keyList)
+      .map((byte, index) => (byte ^ (mask[index] ?? 0)).toString(16).padStart(2, "0"))
+      .join("");
+  }
+  return undefined;
 }

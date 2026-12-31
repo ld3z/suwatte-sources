@@ -49,18 +49,28 @@ export async function testYaoiMe(): Promise<void> {
   const flightHtml = `<script>self.__next_f.push([1,${JSON.stringify(flight)}])</script>`;
   const parsedGroups = parseYaoiMeChapters(flightHtml);
   if (
-    parsedGroups.length !== 3 ||
+    parsedGroups.length !== 2 ||
     parsedGroups[0].id !== "183541/5169709" ||
     parsedGroups[0].number !== 1 ||
+    parsedGroups[0].title !== "Vol.1 Ch.1" ||
+    !(parsedGroups[0].date instanceof Date) ||
+    parsedGroups[1].id !== "183541/11" ||
+    parsedGroups[1].number !== 2 ||
+    parsedGroups[1].title !== "Vol.1 Ch.2" ||
     parsedGroups[1].providers?.[0]?.name !== "Kagane" ||
-    parsedGroups[2].providers?.[0]?.name !== "Mangaball"
+    parsedGroups[1].providers?.[1]?.name !== "Mangaball"
   ) {
-    throw new Error("Expected yaoi.me chapter groups from the page payload");
+    throw new Error("Expected one yaoi.me chapter per group with dates, titles, and providers");
   }
   const sealScript =
     '"use strict";e.s(["sealKey",0,()=>[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32]])';
   if (parseSealKey(sealScript) !== "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20") {
     throw new Error("Expected yaoi.me sealKey bytes from the reader script");
+  }
+  const maskedSealScript =
+    '"use strict";let t=[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],a=e=>Uint8Array.from(e,(e,a)=>e^t[a]);e.s(["O",0,()=>a([3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3])],123)';
+  if (parseSealKey(maskedSealScript) !== "0202020202020202020202020202020202020202020202020202020202020202") {
+    throw new Error("Expected yaoi.me sealKey bytes from a masked reader script");
   }
 
   console.log("\n1b. Testing AES-GCM page-list decryption...");
@@ -140,8 +150,23 @@ export async function testYaoiMe(): Promise<void> {
       "| chapter 1:",
       numbered?.id
     );
-    if (tenCountChapters.length < 40 || !numbered) {
-      throw new Error("Expected Ten Count chapters including chapter 1");
+    if (
+      tenCountChapters.length < 40 ||
+      !numbered ||
+      !tenCountChapters.every((c) => c.title && c.date instanceof Date)
+    ) {
+      throw new Error("Expected dated, titled Ten Count chapters including chapter 1");
+    }
+    const webtoonXComix = await yaoime.getChapters("214667");
+    console.log(
+      "Webtoon X Comix chapters:",
+      webtoonXComix.map((c) => ({ title: c.title, date: c.date?.toISOString(), providers: c.providers?.length }))
+    );
+    if (
+      webtoonXComix.length !== 3 ||
+      !webtoonXComix.every((c) => c.title && c.date instanceof Date)
+    ) {
+      throw new Error("Expected Webtoon X Comix to expose its 3 chapters with dates and titles");
     }
     const yaoiPages = await yaoime.getChapterPages("3579", numbered.id);
     console.log("Pages:", yaoiPages.length, "| first:", yaoiPages[0]?.url);

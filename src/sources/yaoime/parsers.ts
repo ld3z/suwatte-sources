@@ -32,8 +32,6 @@ export interface ChapterVariant {
   id: number;
   s: number;
   lang?: string;
-  nPages?: number;
-  b?: number;
   createdAt?: number;
 }
 
@@ -409,12 +407,6 @@ function chapterNumber(group: ChapterGroup): number {
   return parseChapterLabel(group.label).number || group.num;
 }
 
-function sourceName(key: string, occurrence: number, uploads: number): string | undefined {
-  if (!key) return undefined;
-  const name = key.charAt(0).toUpperCase() + key.slice(1);
-  return uploads > 1 ? `${name} (${occurrence})` : name;
-}
-
 /** Reads the chapter component's data out of the page's RSC payload. */
 export function parseChapterPayload(html: string): ChapterPayload | undefined {
   const payload = flightData(html);
@@ -525,18 +517,7 @@ function cleanChapters(entries: ChapterEntry[]): Chapter[] {
     const winner = existing;
     const duplicate = entry.chapter;
     if (!winner.chapter.date && duplicate.date) winner.chapter.date = duplicate.date;
-    if (duplicate.providers?.length) {
-      const providers = [...(winner.chapter.providers ?? [])];
-      const seen = new Set(providers.map((provider) => provider.id));
-      for (const provider of duplicate.providers) {
-        if (seen.has(provider.id)) continue;
-        let id = provider.id;
-        for (let suffix = 2; seen.has(id); suffix++) id = `${provider.id}-${suffix}`;
-        seen.add(id);
-        providers.push({ ...provider, id });
-      }
-      winner.chapter.providers = providers;
-    }
+    if (!winner.chapter.providers?.length) winner.chapter.providers = duplicate.providers;
   }
   return [...byIdentity.values()]
     .sort((a, b) => a.order - b.order)
@@ -598,42 +579,24 @@ export function parseChapters(html: string, payload = parseChapterPayload(html))
     for (const candidates of buckets.values()) {
       candidates.sort((a, b) => a.rank - b.rank);
       const primary = candidates[0];
-      const seenVariants = new Set<string>();
-      const variants = candidates.flatMap((candidate) => candidate.variants).filter((variant) => {
-        const id = variantId(variant);
-        if (seenVariants.has(id)) return false;
-        seenVariants.add(id);
-        return true;
-      });
-      // Prefer a source from the winning group unless the reader has a preference.
-      const primaryVariant = pickVariant(
-        variants,
-        preferred.length ? preferred : [primary.variants[0].s]
-      );
+      const primaryVariant = pickVariant(primary.variants, preferred);
       const id = variantId(primaryVariant);
       const parsed = parseChapterLabel(primary.group.label);
       const number = chapterNumber(primary.group);
       const date =
         candidates.map((candidate) => groupDate(candidate.group, dates)).find(Boolean);
 
-      const uploadsPerSource = new Map<number, number>();
-      for (const variant of variants) {
-        uploadsPerSource.set(variant.s, (uploadsPerSource.get(variant.s) ?? 0) + 1);
-      }
-      const numbered = new Map<number, number>();
-      const providers: NonNullable<Chapter["providers"]> = [];
-      for (const variant of variants) {
-        const key = sources[String(variant.s)] ?? "";
-        const occurrence = (numbered.get(variant.s) ?? 0) + 1;
-        numbered.set(variant.s, occurrence);
-        const name = sourceName(key, occurrence, uploadsPerSource.get(variant.s) ?? 0);
-        if (!name) continue;
-        providers.push({
-          id: `${key || variant.s}-${occurrence}`,
-          name,
-          links: [{ title: "Read", url: chapterUrl(variantId(variant)) }],
-        });
-      }
+      // One provider: the scanlation group behind this chapter's chosen upload.
+      const key = sources[String(primaryVariant.s)] ?? "";
+      const providers: NonNullable<Chapter["providers"]> = key
+        ? [
+            {
+              id: key.toLowerCase(),
+              name: key.charAt(0).toUpperCase() + key.slice(1),
+              links: [{ title: "Read", url: chapterUrl(id) }],
+            },
+          ]
+        : [];
 
       entries.push({
         order: primary.order,

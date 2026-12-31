@@ -18,6 +18,23 @@ function assertNoDuplicateChapters(chapters: Chapter[]): void {
   ) {
     throw new Error("Expected yaoi.me chapter list to have no duplicate ids, numbers, or titles");
   }
+  for (const chapter of chapters) {
+    const providers = chapter.providers ?? [];
+    if (providers.length > 1) {
+      throw new Error(`Expected at most one provider on chapter ${chapter.id}`);
+    }
+    const providerIds = new Set(providers.map((p) => p.id));
+    const providerNames = new Set(providers.map((p) => p.name.toLowerCase()));
+    if (providerIds.size !== providers.length || providerNames.size !== providers.length) {
+      throw new Error(`Expected unique scanlation groups on chapter ${chapter.id}`);
+    }
+    for (const provider of providers) {
+      const urls = new Set(provider.links.map((l) => l.url));
+      if (urls.size !== provider.links.length) {
+        throw new Error(`Expected unique read links for ${provider.name} on ${chapter.id}`);
+      }
+    }
+  }
 }
 
 export async function testYaoiMe(): Promise<void> {
@@ -70,10 +87,10 @@ export async function testYaoiMe(): Promise<void> {
     parsedGroups[1].id !== "183541/11" ||
     parsedGroups[1].number !== 2 ||
     parsedGroups[1].title !== "Vol.1 Ch.2" ||
-    parsedGroups[1].providers?.[0]?.name !== "Kagane" ||
-    parsedGroups[1].providers?.[1]?.name !== "Mangaball"
+    parsedGroups[1].providers?.length !== 1 ||
+    parsedGroups[1].providers[0].name !== "Kagane"
   ) {
-    throw new Error("Expected one yaoi.me chapter per group with dates, titles, and providers");
+    throw new Error("Expected one yaoi.me chapter per group with dates, titles, and one provider");
   }
   const duplicateFlight = JSON.stringify({
     groups: [
@@ -123,7 +140,8 @@ export async function testYaoiMe(): Promise<void> {
   if (
     deduped.length !== 3 ||
     deduped[0].title !== "Ch.2" ||
-    deduped[0].providers?.length !== 2 ||
+    deduped[0].providers?.length !== 1 ||
+    deduped[0].providers[0].name !== "Kagane" ||
     deduped[1].title !== "Bonus (after Ch.2)" ||
     deduped[2].title !== "Bonus (after Ch.1)" ||
     new Set(deduped.map((c) => c.id)).size !== deduped.length ||
@@ -132,6 +150,36 @@ export async function testYaoiMe(): Promise<void> {
   ) {
     throw new Error("Expected yaoi.me to dedupe colliding chapters and label generic extras");
   }
+  const providerFlight = JSON.stringify({
+    groups: [
+      {
+        key: "n:1",
+        label: "Ch.1",
+        num: 1,
+        numReal: 1,
+        createdAt: 1519516800000,
+        variants: [
+          { id: 1, s: 46774, lang: "en", nPages: 20 },
+          { id: 2, s: 46791, lang: "en", nPages: 99 },
+          { id: 3, s: 3579, lang: "en", nPages: 20 },
+          { id: 4, s: 3579, lang: "en", nPages: 30 },
+        ],
+      },
+    ],
+    sources: { "46774": "mangak", "46791": "mangak", "3579": "mangaball" },
+  });
+  const [providerChapter] = parseYaoiMeChapters(
+    `<script>self.__next_f.push([1,${JSON.stringify(providerFlight)}])</script>`
+  );
+  if (
+    providerChapter.providers?.length !== 1 ||
+    providerChapter.providers[0].name !== "Mangak" ||
+    providerChapter.providers[0].links.length !== 1 ||
+    providerChapter.providers[0].links[0].url !== "https://yaoi.me/chapter/46774/1"
+  ) {
+    throw new Error("Expected a single provider matching the chapter's chosen upload");
+  }
+  assertNoDuplicateChapters([providerChapter]);
   const sealScript =
     '"use strict";e.s(["sealKey",0,()=>[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32]])';
   if (parseSealKey(sealScript) !== "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20") {

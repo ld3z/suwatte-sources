@@ -14,7 +14,7 @@ import {
 import { load } from "cheerio/slim";
 
 import { BASE_URL, COVER_WIDTH, PAGE_WIDTH } from "./constants";
-import { languageCode, nonEmpty, parseAbsoluteDate, sizedImage } from "./utils";
+import { formatDay, languageCode, nonEmpty, parseAbsoluteDate, sizedImage } from "./utils";
 
 export interface ChapterGroup {
   key?: string;
@@ -22,6 +22,7 @@ export interface ChapterGroup {
   num: number;
   numReal?: number;
   extra?: boolean;
+  after?: number;
   langs?: string[];
   createdAt?: number;
   variants: ChapterVariant[];
@@ -478,77 +479,180 @@ function groupDate(group: ChapterGroup, dates: Map<string, Date>): Date | undefi
 }
 
 function pickVariant(variants: ChapterVariant[], preferred: number[] = []): ChapterVariant {
+  return variants.find((variant) => preferred.includes(variant.s)) ?? variants[0];
+}
+
+const GENERIC_EXTRA =
+  /^(?:bonus|extra|notice|preview|author'?s?\s*note|creator'?s?\s*note|omake|special)$/i;
+
+/** Generic extras ("Bonus", "Notice", ...) repeat across a title; anchor them. */
+function chapterTitle(group: ChapterGroup): string | undefined {
+  const label = group.label.trim();
+  if (!label) return undefined;
+  const date = validDate(group.createdAt);
+  if (group.numReal === 0) {
+    if (typeof group.after === "number") return `${label} (after Ch.${group.after})`;
+    return date ? `${label} (${formatDay(date)})` : label;
+  }
+  if (group.extra === true && GENERIC_EXTRA.test(label)) {
+    const number = chapterNumber(group);
+    if (number > 0) return `${label} (Ch.${number})`;
+  }
+  return label;
+}
+
+/** Groups sharing a chapter number are merged so the list has no duplicates. */
+function chapterIdentity(chapter: Chapter): string {
+  return chapter.number < 0
+    ? `special:${(chapter.title ?? "").toLowerCase()}`
+    : `${chapter.volume ?? ""}:${chapter.number}`;
+}
+
+interface ChapterEntry {
+  chapter: Chapter;
+  order: number;
+}
+
+function cleanChapters(entries: ChapterEntry[]): Chapter[] {
+  const byIdentity = new Map<string, ChapterEntry>();
+  for (const entry of entries) {
+    const key = chapterIdentity(entry.chapter);
+    const existing = byIdentity.get(key);
+    if (!existing) {
+      byIdentity.set(key, entry);
+      continue;
+    }
+    const winner = existing;
+    const duplicate = entry.chapter;
+    if (!winner.chapter.date && duplicate.date) winner.chapter.date = duplicate.date;
+    if (duplicate.providers?.length) {
+      const providers = [...(winner.chapter.providers ?? [])];
+      const seen = new Set(providers.map((provider) => provider.id));
+      for (const provider of duplicate.providers) {
+        if (seen.has(provider.id)) continue;
+        let id = provider.id;
+        for (let suffix = 2; seen.has(id); suffix++) id = `${provider.id}-${suffix}`;
+        seen.add(id);
+        providers.push({ ...provider, id });
+      }
+      winner.chapter.providers = providers;
+    }
+  }
+  return [...byIdentity.values()]
+    .sort((a, b) => a.order - b.order)
+    .map((entry, index) => {
+      entry.chapter.index = index;
+      return entry.chapter;
+    });
+}
+
+interface GroupCandidate {
+  group: ChapterGroup;
+  variants: ChapterVariant[];
+  rank: number;
+  order: number;
+}
+
+function groupRank(group: ChapterGroup, variants: ChapterVariant[], order: number): number {
+  // Prefer real numbered chapters over previews/notes sharing the same number.
   return (
-    variants.find((variant) => preferred.includes(variant.s)) ?? variants[0]
+    (group.extra === true ? 100 : 0) +
+    (parseChapterLabel(group.label).number > 0 ? 0 : 40) +
+    (group.key?.startsWith("n:") ? 0 : 20) +
+    Math.max(0, 10 - variants.length) +
+    order * 0.0001
   );
+}
+
+function variantId(variant: ChapterVariant): string {
+  return `${variant.s}/${variant.id}`;
 }
 
 /**
  * The HTML only renders the first chapter rows. The full list groups every
  * upload ("variant") of a chapter under one row, so one Suwatte chapter is
- * emitted per group, with the available scanlation sources as providers.
+ * emitted per distinct chapter number, with all sources as providers.
  */
 export function parseChapters(html: string, payload = parseChapterPayload(html)): Chapter[] {
   if (payload?.groups.length) {
     const dates = rowDates(html);
     const { groups, sources = {}, preferred = [] } = payload;
-    const chapters: Chapter[] = [];
-    const seenIds = new Set<string>();
+    const buckets = new Map<string, GroupCandidate[]>();
 
-    for (const group of groups) {
+    groups.forEach((group, order) => {
       const variants = group.variants.filter(
         (variant) => typeof variant?.id === "number" && typeof variant.s === "number"
       );
-      if (!variants.length) continue;
-      const primary = pickVariant(variants, preferred);
-      const id = `${primary.s}/${primary.id}`;
-      if (seenIds.has(id)) continue;
-      seenIds.add(id);
+      if (!variants.length) return;
+      const number = chapterNumber(group);
+      const identity =
+        number < 0
+          ? `special:${(chapterTitle(group) ?? "").toLowerCase()}`
+          : `${parseChapterLabel(group.label).volume ?? ""}:${number}`;
+      const candidates = buckets.get(identity) ?? [];
+      candidates.push({ group, variants, rank: groupRank(group, variants, order), order });
+      buckets.set(identity, candidates);
+    });
 
-      const parsed = parseChapterLabel(group.label);
+    const entries: ChapterEntry[] = [];
+    for (const candidates of buckets.values()) {
+      candidates.sort((a, b) => a.rank - b.rank);
+      const primary = candidates[0];
+      const seenVariants = new Set<string>();
+      const variants = candidates.flatMap((candidate) => candidate.variants).filter((variant) => {
+        const id = variantId(variant);
+        if (seenVariants.has(id)) return false;
+        seenVariants.add(id);
+        return true;
+      });
+      // Prefer a source from the winning group unless the reader has a preference.
+      const primaryVariant = pickVariant(
+        variants,
+        preferred.length ? preferred : [primary.variants[0].s]
+      );
+      const id = variantId(primaryVariant);
+      const parsed = parseChapterLabel(primary.group.label);
+      const number = chapterNumber(primary.group);
+      const date =
+        candidates.map((candidate) => groupDate(candidate.group, dates)).find(Boolean);
+
       const uploadsPerSource = new Map<number, number>();
       for (const variant of variants) {
         uploadsPerSource.set(variant.s, (uploadsPerSource.get(variant.s) ?? 0) + 1);
       }
       const numbered = new Map<number, number>();
       const providers: NonNullable<Chapter["providers"]> = [];
-      const providerIds = new Set<string>();
       for (const variant of variants) {
         const key = sources[String(variant.s)] ?? "";
         const occurrence = (numbered.get(variant.s) ?? 0) + 1;
         numbered.set(variant.s, occurrence);
         const name = sourceName(key, occurrence, uploadsPerSource.get(variant.s) ?? 0);
         if (!name) continue;
-        const providerId = `${key || variant.s}-${occurrence}`;
-        if (providerIds.has(providerId)) continue;
-        providerIds.add(providerId);
         providers.push({
-          id: providerId,
+          id: `${key || variant.s}-${occurrence}`,
           name,
-          links: [{ title: "Read", url: chapterUrl(`${variant.s}/${variant.id}`) }],
+          links: [{ title: "Read", url: chapterUrl(variantId(variant)) }],
         });
       }
 
-      chapters.push({
-        id,
-        index: 0,
-        number: chapterNumber(group),
-        volume: parsed.volume,
-        title: group.label.trim() || undefined,
-        language: languageCode(primary.lang ?? group.langs?.[0]),
-        date: groupDate(group, dates),
-        webUrl: chapterUrl(id),
-        providers: providers.length ? providers : undefined,
-        isSpecial: group.extra === true || undefined,
+      entries.push({
+        order: primary.order,
+        chapter: {
+          id,
+          index: 0,
+          number,
+          volume: parsed.volume,
+          title: chapterTitle(primary.group),
+          language: languageCode(primaryVariant.lang ?? primary.group.langs?.[0]),
+          date,
+          webUrl: chapterUrl(id),
+          providers: providers.length ? providers : undefined,
+          isSpecial: primary.group.extra === true || number < 0 || undefined,
+        },
       });
     }
 
-    if (chapters.length) {
-      chapters.forEach((chapter, index) => {
-        chapter.index = index;
-      });
-      return chapters;
-    }
+    if (entries.length) return cleanChapters(entries);
   }
   return parseVisibleChapters(html);
 }
@@ -556,9 +660,9 @@ export function parseChapters(html: string, payload = parseChapterPayload(html))
 function parseVisibleChapters(html: string): Chapter[] {
   const $ = load(html);
   const seen = new Set<string>();
-  const chapters: Chapter[] = [];
+  const entries: ChapterEntry[] = [];
 
-  $("a.hit[href*='/chapter/']").each((_, a) => {
+  $("a.hit[href*='/chapter/']").each((index, a) => {
     const $a = $(a);
     const id = parseChapterId($a.attr("href"));
     if (!id || seen.has(id)) return;
@@ -578,25 +682,25 @@ function parseVisibleChapters(html: string): Chapter[] {
       .trim();
     const datetime = $row.find("time[datetime]").attr("datetime");
 
-    chapters.push({
-      id,
-      index: 0,
-      number: parsed.number,
-      volume: parsed.volume,
-      title: label,
-      language: languageCode(flag.attr("title") || flag.attr("aria-label")),
-      date: datetime ? new Date(datetime) : parseAbsoluteDate($row.text()),
-      webUrl: chapterUrl(id),
-      providers: source
-        ? [{ id: source.toLowerCase().replace(/\s+/g, "-"), name: source, links: [] }]
-        : undefined,
+    entries.push({
+      order: index,
+      chapter: {
+        id,
+        index: 0,
+        number: parsed.number,
+        volume: parsed.volume,
+        title: label,
+        language: languageCode(flag.attr("title") || flag.attr("aria-label")),
+        date: datetime ? new Date(datetime) : parseAbsoluteDate($row.text()),
+        webUrl: chapterUrl(id),
+        providers: source
+          ? [{ id: source.toLowerCase().replace(/\s+/g, "-"), name: source, links: [] }]
+          : undefined,
+      },
     });
   });
 
-  chapters.forEach((chapter, index) => {
-    chapter.index = index;
-  });
-  return chapters;
+  return cleanChapters(entries);
 }
 
 /**

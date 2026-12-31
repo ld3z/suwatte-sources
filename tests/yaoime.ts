@@ -1,11 +1,24 @@
 import emulate from "@suwatte/toolchain/emulator";
-import { ContentType } from "@suwatte/toolchain";
+import { Chapter, ContentType } from "@suwatte/toolchain";
 import YaoiMe from "../src/sources/yaoime";
 import { aesGcmDecrypt, decryptPageList } from "../src/sources/yaoime/crypto";
 import { parseChapterLabel, parseChapters as parseYaoiMeChapters, parseDeepLinkId as parseYaoiMeLink, parseSealKey } from "../src/sources/yaoime/parsers";
 import { createCipheriv, createHash, randomBytes } from "node:crypto";
 import { wrapDelegateWithValidation } from "@suwatte/toolchain/validate";
 import { runWhenDirect } from "./support";
+
+function assertNoDuplicateChapters(chapters: Chapter[]): void {
+  const ids = new Set(chapters.map((c) => c.id));
+  const numbers = new Set(chapters.filter((c) => c.number > 0).map((c) => c.number));
+  const titles = new Set(chapters.map((c) => c.title));
+  if (
+    ids.size !== chapters.length ||
+    numbers.size !== chapters.filter((c) => c.number > 0).length ||
+    titles.size !== chapters.length
+  ) {
+    throw new Error("Expected yaoi.me chapter list to have no duplicate ids, numbers, or titles");
+  }
+}
 
 export async function testYaoiMe(): Promise<void> {
   console.log("\n==================================================");
@@ -61,6 +74,63 @@ export async function testYaoiMe(): Promise<void> {
     parsedGroups[1].providers?.[1]?.name !== "Mangaball"
   ) {
     throw new Error("Expected one yaoi.me chapter per group with dates, titles, and providers");
+  }
+  const duplicateFlight = JSON.stringify({
+    groups: [
+      {
+        key: "n:2",
+        label: "Ch.2",
+        num: 2,
+        numReal: 1,
+        createdAt: 1519603200000,
+        variants: [{ id: 11, s: 183541, lang: "en" }],
+      },
+      {
+        key: "i:3579:12",
+        label: "Preview",
+        num: 2,
+        numReal: 1,
+        extra: true,
+        createdAt: 1519603200000,
+        variants: [{ id: 12, s: 3579, lang: "en" }],
+      },
+      {
+        key: "e::official:2.5",
+        label: "Bonus",
+        num: 1,
+        numReal: 0,
+        extra: true,
+        after: 2,
+        createdAt: 1519603200000,
+        variants: [{ id: 13, s: 183541, lang: "en" }],
+      },
+      {
+        key: "e::official:1.5",
+        label: "Bonus",
+        num: 2,
+        numReal: 0,
+        extra: true,
+        after: 1,
+        createdAt: 1519516800000,
+        variants: [{ id: 14, s: 183541, lang: "en" }],
+      },
+    ],
+    sources: { "183541": "kagane", "3579": "mangaball" },
+  });
+  const deduped = parseYaoiMeChapters(
+    `<script>self.__next_f.push([1,${JSON.stringify(duplicateFlight)}])</script>`
+  );
+  if (
+    deduped.length !== 3 ||
+    deduped[0].title !== "Ch.2" ||
+    deduped[0].providers?.length !== 2 ||
+    deduped[1].title !== "Bonus (after Ch.2)" ||
+    deduped[2].title !== "Bonus (after Ch.1)" ||
+    new Set(deduped.map((c) => c.id)).size !== deduped.length ||
+    new Set(deduped.filter((c) => c.number > 0).map((c) => c.number)).size !==
+      deduped.filter((c) => c.number > 0).length
+  ) {
+    throw new Error("Expected yaoi.me to dedupe colliding chapters and label generic extras");
   }
   const sealScript =
     '"use strict";e.s(["sealKey",0,()=>[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32]])';
@@ -157,6 +227,9 @@ export async function testYaoiMe(): Promise<void> {
     ) {
       throw new Error("Expected dated, titled Ten Count chapters including chapter 1");
     }
+    assertNoDuplicateChapters(tenCountChapters);
+    const honeyTrouble = await yaoime.getChapters("198838");
+    assertNoDuplicateChapters(honeyTrouble);
     const webtoonXComix = await yaoime.getChapters("214667");
     console.log(
       "Webtoon X Comix chapters:",
@@ -168,6 +241,7 @@ export async function testYaoiMe(): Promise<void> {
     ) {
       throw new Error("Expected Webtoon X Comix to expose its 3 chapters with dates and titles");
     }
+    assertNoDuplicateChapters(webtoonXComix);
     const yaoiPages = await yaoime.getChapterPages("3579", numbered.id);
     console.log("Pages:", yaoiPages.length, "| first:", yaoiPages[0]?.url);
     if (yaoiPages.length === 0 || !yaoiPages[0]?.url?.includes("/i/p/")) {

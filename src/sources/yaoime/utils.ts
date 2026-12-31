@@ -58,6 +58,13 @@ export function parseAbsoluteDate(text: string): Date | undefined {
   return isNaN(date.getTime()) ? undefined : date;
 }
 
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** Formats a date like "13 Oct 2026" for disambiguating generic extras. */
+export function formatDay(date: Date): string {
+  return `${date.getUTCDate()} ${MONTH_NAMES[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
+}
+
 const LANG_BY_NAME: Record<string, string> = {
   english: "en",
   japanese: "ja",

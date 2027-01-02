@@ -29,6 +29,7 @@ import { testMkissa } from "./mkissa";
 import { testXComic } from "./xcomic";
 import { testWebnex } from "./webnex";
 import { testBunkobon } from "./bunkobon";
+import { testMangaUpdates } from "./mangaupdates";
 import { testShared } from "./shared";
 
 async function main(): Promise<void> {
@@ -61,6 +62,7 @@ async function main(): Promise<void> {
     await testXComic();
     await testWebnex();
     await testBunkobon();
+    await testMangaUpdates();
     await testShared();
 
     console.log("\nAll tests passed successfully for all runners!");

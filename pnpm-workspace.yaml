@@ -13,3 +13,4 @@ minimumReleaseAgeExclude:
   - '@suwatte/toolchain@1.3.0'
   - axios@1.23.0
   - tsx@4.23.18
+  - domhandler@6.0.2
